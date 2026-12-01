@@ -12,7 +12,7 @@ assert '/shim.js' in s, "point d'insertion du shim introuvable"
 assert s.count('"/_blob/"') == 1, "blobUrl introuvable"
 s = s.replace('"/_blob/"', '"/files/"')
 if 'rel="manifest"' not in s:
-    s = s.replace('</title>', '</title>\n<link rel="manifest" href="/manifest.webmanifest">\n<meta name="theme-color" content="#1e4a72">\n<link rel="icon" href="/icon.svg" type="image/svg+xml">\n<link rel="apple-touch-icon" href="/icon-192.png">', 1)
+    s = s.replace('</title>', '</title>\n<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">\n<meta name="theme-color" content="#1e4a72">\n<link rel="icon" href="/icon.svg" type="image/svg+xml">\n<link rel="apple-touch-icon" href="/icon-192.png">', 1)
 (root / "public" / "index.html").write_text(s, encoding="utf-8")
 (root / "app").mkdir(exist_ok=True)
 if src.resolve() != (root / "app" / "index.html").resolve():

@@ -140,6 +140,9 @@
   let aiOn = null;
   const aiAvailable = () => aiOn || (aiOn = fetch("/api/health", { credentials: "same-origin" }).then(r => r.ok ? r.json() : {}).then(j => !!j.ai).catch(() => false));
 
+  // Service worker minimal : rend l'appli installable sur Android (aucun cache, tout passe par le réseau).
+  if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+
   const caps = { db, assets, downloads };
   window.claude = Object.freeze({
     use: async name => {
