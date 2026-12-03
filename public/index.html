@@ -186,7 +186,6 @@ table.t td input:focus,table.t td select:focus{border-color:var(--line);backgrou
   </div>
 </header>
 <main id="main"><div class="empty">Chargement de la base de données…</div></main>
-<div id="pidRoot"></div>
 <div id="modalRoot"></div>
 
 <script src="/shim.js"></script>
@@ -195,8 +194,6 @@ table.t td input:focus,table.t td select:focus{border-color:var(--line);backgrou
 const LOTS=["Gros œuvre","Toiture","Façades et isolation","Menuiseries","Électricité","Photovoltaïque et batterie","Chauffage et mazout","Sanitaire et eau","Égouttage","Ventilation","Finitions intérieures","Abords et clôtures","Domotique et réseau","Autre"];
 const STATUTS=["Planifiée","En cours","Terminée"];
 const SYSTEMES=["KNX","Home Assistant","Réseau informatique","Photovoltaïque / onduleur","Vidéosurveillance","Chauffage / régulation","Porte de garage / accès","Autre"];
-const RESEAU_TYPES={"Eau froide":"#2b7bd6","Eau chaude sanitaire":"#d6452b","Chauffage":"#c2410c","Électricité":"#c99a06","Mazout":"#7a5a2e","Égouttage":"#6b7280","Eau de pluie":"#0e9aa7","Ventilation":"#6f8a1f","Data / IP":"#7c3aed","Autre":"#475569"};
-const ELEM_TYPES=["Vanne","Compteur","Disjoncteur / protection","Pompe / circulateur","Réservoir / citerne","Regard / chambre de visite","Tableau / coffret","Équipement","Point de puisage","Capteur / actionneur","Autre"];
 const PIECES=[["factures","Factures et devis"],["plans","Plans / croquis « tel que construit »"],["photosAvant","Photos avant fermeture"],["fiches","Fiches techniques et notices"],["garanties","Certificats de garantie"],["attestations","Attestations (RGIE, conformité, PEB…)"]];
 const COUPURES_DEFAUT=["Disjoncteur général","Sectionneur DC photovoltaïque","Vanne générale d'eau","Vanne d'arrêt mazout","Arrêt d'urgence chaudière"];
 const BIEN_CHAMPS=[["adresse","Adresse"],["proprietaires","Propriétaire(s)"],["cadastre","Référence cadastrale"],["typeBat","Type de bâtiment"],["annee","Année de construction"],["surface","Surface habitable (m²)"],["peb","Certificat PEB (n°, date, label)"],["audit","Audit logement (date, auditeur)"],["permis","Permis d'urbanisme (références)"],["amiante","Inventaire amiante (date, résultat)"],["rgie","Contrôle RGIE (date, organisme, résultat)"],["passeport","Passeport Bâtiment (référence)"]];
@@ -275,13 +272,15 @@ const STD_TYPES=[
  {id:"std-libre",nom:"Sur mesure",lot:"Autre",champs:[]}
 ];
 const FIELD_TYPES={text:"Texte",textarea:"Texte long",number:"Nombre",date:"Date",select:"Liste de choix",checkbox:"Case à cocher"};
-const COLS=["projets","interventions","types","entretiens","configurations","reseaux","composants","schemas"];
-const VIEWS=[["accueil","Accueil"],["projets","Projets"],["interventions","Interventions"],["entretiens","Entretiens"],["composants","Composants"],["schemas","Schémas"],["reseaux","Réseaux"],["rgie","RGIE"],["configurations","Configurations"],["bien","Le bien"],["modeles","Modèles"]];
+const COLS=["projets","interventions","types","entretiens","configurations"];
+const VIEWS=[["accueil","Accueil"],["projets","Projets"],["interventions","Interventions"],["entretiens","Entretiens"],["configurations","Configurations"],["bien","Le bien"],["modeles","Modèles"]];
 
 /* ====================== État ====================== */
-const S={plan:null,pview:"liste",fin:null,rgie:null,rgieNote:"",db:null,assets:null,downloads:null,sample:null,data:{projets:{},interventions:{},types:{},entretiens:{},configurations:{},reseaux:{},composants:{},schemas:{}},bien:{},loaded:new Set(),view:"accueil",editor:null,filter:{q:"",lot:"",statut:""}};
+const S={plan:null,pview:"liste",fin:null,db:null,assets:null,downloads:null,sample:null,data:{projets:{},interventions:{},types:{},entretiens:{},configurations:{}},bien:{},loaded:new Set(),view:"accueil",editor:null,filter:{q:"",lot:"",statut:""}};
 
 /* ====================== Utilitaires ====================== */
+const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
+const clip=(s,n)=>{s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s};
 const $=(s,el=document)=>el.querySelector(s);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const clone=o=>JSON.parse(JSON.stringify(o??{}));
@@ -347,7 +346,7 @@ function render(){
   const m=$("#main");
   if(!S.db){m.innerHTML=`<div class="banner">La base de données n'est pas disponible dans cette vue. Ouvrez la page depuis claude.ai en étant connecté pour enregistrer vos données.</div>`;return}
   if(S.editor){m.innerHTML=renderEditor();return}
-  const v={accueil:vAccueil,projets:vProjets,interventions:vInterventions,entretiens:vEntretiens,composants:vComposants,schemas:vSchemas,configurations:vConfigs,reseaux:vReseaux,rgie:vRgie,bien:vBien,modeles:vModeles}[S.view]||vAccueil;
+  const v={accueil:vAccueil,projets:vProjets,interventions:vInterventions,entretiens:vEntretiens,configurations:vConfigs,bien:vBien,modeles:vModeles}[S.view]||vAccueil;
   m.innerHTML=v();
 }
 function rerenderKeepScroll(){const y=window.scrollY;render();window.scrollTo(0,y)}
@@ -366,8 +365,6 @@ function vAccueil(){
    <a class="tile ${retard?"bad":""}" href="#entretiens"><b>${retard}</b><span>entretiens en retard</span></a>
    <a class="tile ${bientot?"warn":""}" href="#entretiens"><b>${bientot}</b><span>entretiens dans les 30 jours</span></a>
    <a class="tile" href="#interventions"><b class="mono">${fmtEur(coutAn)||"0 €"}</b><span>dépensés en ${annee}</span></a>
-   <a class="tile" href="#schemas"><b>${list("schemas").length}</b><span>schémas</span></a>
-   <a class="tile" href="#composants"><b>${list("composants").length}</b><span>composants repérés</span></a>
   </div>
   <div class="two">
    <div class="section"><div class="hd"><h3>Prochains entretiens</h3><a href="#entretiens">Tout voir</a></div>
@@ -438,9 +435,6 @@ function edIntervention(){
    ${fld("Risques pour une intervention future","risques",d.risques,{t:"textarea",ph:"ex. câble DC sous tension en journée, zone non porteuse"})}
    ${fld("Entretien requis","entretien",d.entretien,{t:"textarea",rows:2,ph:"Quoi, à quelle fréquence, par qui"})}
   </div></div>
-  <div class="card section"><h3>Composants concernés</h3>
-   <div class="row">${(d.composants||[]).map(cid=>{const c=S.data.composants[cid];return c?`<span class="tag" style="display:inline-flex;gap:6px;align-items:center;padding:4px 8px">${esc(c.repere)} ${esc(clip(c.nom,30))}<button class="btn small danger" style="min-height:22px;padding:0 6px" data-act="rmComp" data-id="${esc(cid)}" aria-label="Retirer">✕</button></span>`:""}).join("")||`<span class="note">Aucun composant lié.</span>`}</div>
-   <label class="f" for="f_addcomp"><span>Lier un composant</span><select id="f_addcomp" data-addcomp="1"><option value="">Choisir…</option>${compList().filter(c=>!(d.composants||[]).includes(c.id)).map(c=>`<option value="${esc(c.id)}">${esc((c.repere||"")+" · "+(c.nom||""))}</option>`).join("")}</select></label></div>
   <div class="card section"><h3>Pièces disponibles</h3><div class="form">${PIECES.map(([k,l])=>fld(l,"pieces."+k,(d.pieces||{})[k],{t:"checkbox"})).join("")}</div></div>
   <div class="card">${attachments("photos",d.photos)}</div>
   <div class="editor-actions"><div class="row"><button class="btn primary" data-act="save">Enregistrer</button><button class="btn" data-act="cancel">Annuler</button></div>
@@ -507,105 +501,6 @@ function edConfig(){
   <div class="card">${attachments("fichiers",d.fichiers,{label:"Fichiers (exports, captures, PDF)",accept:"image/*,application/pdf,.csv,.json,.txt,.md,.yaml"})}<p class="note">Formats acceptés : images, PDF, CSV, JSON, texte. Un projet ETS (.knxproj) doit être exporté en CSV ou PDF.</p></div>
   <div class="editor-actions"><div class="row"><button class="btn primary" data-act="save">Enregistrer</button><button class="btn" data-act="cancel">Annuler</button></div>${S.editor.isNew?"":`<button class="btn danger" data-act="delete">Supprimer</button>`}</div>`;
 }
-
-/* ---------- Composants ---------- */
-const CATS=["Équipement","Robinetterie","Instrument","Électrique","Installation","Réseau informatique","Bâtiment","Autre"];
-const CAT_COLOR={"Équipement":"var(--plan)","Robinetterie":"#2b7bd6","Instrument":"#0e9aa7","Électrique":"#c99a06","Installation":"#d9531a","Réseau informatique":"#7c3aed","Bâtiment":"var(--muted)","Autre":"var(--line)"};
-function repSort(a,b){return String(a||"").localeCompare(String(b||""),"fr",{numeric:true})}
-const compList=()=>list("composants").sort((a,b)=>repSort(a.repere,b.repere));
-const compSchemas=cid=>list("schemas").filter(s=>(s.pid?.symbols||[]).some(y=>y.cid===cid));
-const compInterventions=cid=>list("interventions").filter(i=>(i.composants||[]).includes(cid));
-function reseauComps(rid){const ids=new Set(list("composants").filter(c=>(c.reseaux||[]).includes(rid)).map(c=>c.id));list("schemas").filter(s=>s.reseauId===rid).forEach(s=>(s.pid?.symbols||[]).forEach(y=>y.cid&&ids.add(y.cid)));return [...ids].map(id=>S.data.composants[id]).filter(Boolean).sort((a,b)=>repSort(a.repere,b.repere))}
-function clistHtml(){
-  const q=(S.filter.cq||"").toLowerCase();
-  const cs=compList().filter(c=>!q||[c.repere,c.nom,c.localisation,c.caracteristiques,c.marque,c.modele,c.code].join(" ").toLowerCase().includes(q));
-  if(!cs.length)return `<div class="list"><div class="empty">${q?"Aucun composant ne correspond.":"Aucun composant. Ils sont créés automatiquement quand vous posez un symbole sur un schéma, ou manuellement."}</div></div>`;
-  const groups={};cs.forEach(c=>(groups[c.cat||"Autre"]??=[]).push(c));
-  return Object.entries(groups).sort((a,b)=>CATS.indexOf(a[0])-CATS.indexOf(b[0])).map(([g,arr])=>`<div class="section"><h3>${esc(g)} <span class="note">(${arr.length})</span></h3><div class="list">${arr.map(c=>{const n=compSchemas(c.id).length;return `<button class="item" data-act="openComposant" data-id="${esc(c.id)}"><span class="stripe" style="background:${CAT_COLOR[c.cat]||"var(--line)"}"></span>
-   <span><span class="t"><span class="tag">${esc(c.repere||"—")}</span> ${esc(c.nom||"Sans nom")}</span><span class="s">${c.localisation?`<span>${esc(c.localisation)}</span>`:""}${c.caracteristiques?`<span>${esc(c.caracteristiques)}</span>`:""}${c.marque||c.modele?`<span>${esc([c.marque,c.modele].filter(Boolean).join(" "))}</span>`:""}</span></span>
-   <span class="r"><span class="pill neutral" title="${esc(CODES[c.code]||"")}">${esc(c.code||"?")}</span><span class="note">${n} schéma${n>1?"s":""}</span></span></button>`}).join("")}</div></div>`).join("");
-}
-function vComposants(){
-  return `<div class="spread"><h2>Composants</h2><button class="btn primary" data-act="newComposant">Nouveau composant</button></div>
-  <p class="note">Chaque composant n'existe qu'une fois et peut figurer dans plusieurs schémas : la chaudière apparaît dans les schémas mazout, chauffage, eau chaude et électricité avec les mêmes données. Repères selon l'IEC 81346-2 (ex. -QM1 vanne, -FC1 disjoncteur, -EM1 chaudière).</p>
-  <div class="toolbar"><input type="search" id="fcq" placeholder="Rechercher un repère, un nom, un lieu, une classe…" value="${esc(S.filter.cq||"")}" data-filter="cq"></div>
-  <div id="clist">${clistHtml()}</div>`;
-}
-function edComposant(){
-  const d=S.editor.draft,sch=S.editor.isNew?[]:compSchemas(S.editor.id),its=S.editor.isNew?[]:compInterventions(S.editor.id);
-  const locs=[...new Set(list("composants").map(c=>c.localisation).filter(Boolean))].sort();
-  return `<div class="editor-head"><a href="#composants" data-act="cancel">← Composants</a><div class="spread"><h2>${S.editor.isNew?"Nouveau composant":`<span class="mono">${esc(d.repere||"")}</span> ${esc(d.nom||"")}`}</h2>${d.code?`<span class="pill neutral">${esc(d.code)}</span>`:""}</div></div>
-  <div class="card section"><h3>Identification</h3><div class="form">
-   ${fld("Repère (IEC 81346-2)","repere",d.repere,{ph:"ex. -QM1"})}
-   ${fld("Désignation","nom",d.nom,{ph:"ex. Vanne générale d'eau"})}
-   <label class="f" for="f_code"><span>Classe IEC 81346-2</span><select id="f_code" data-b="code" data-rerender="1"><option value="">—</option>${Object.entries(CODES).map(([k,v])=>`<option value="${k}" ${k===d.code?"selected":""}>${k} · ${esc(v)}</option>`).join("")}</select></label>
-   ${fld("Catégorie","cat",d.cat,{t:"select",o:CATS})}
-   <label class="f" for="f_k"><span>Symbole par défaut</span><select id="f_k" data-b="k">${ALL_KINDS.filter(k=>!SYM[k].nc).map(k=>`<option value="${k}" ${k===d.k?"selected":""}>${esc(SYM[k].n)}</option>`).join("")}</select></label>
-   ${d.cat==="Instrument"?fld("Fonction (IEC 62424)","fn",d.fn,{ph:"ex. TI, PIC, TIC"}):""}
-   <label class="f" for="f_loc"><span>Localisation</span><input id="f_loc" list="dl_loc" data-b="localisation" value="${esc(d.localisation)}" placeholder="ex. Cave, Garage, Salle de bain"></label><datalist id="dl_loc">${locs.map(l=>`<option value="${esc(l)}">`).join("")}</datalist>
-   ${fld("Marque","marque",d.marque)}${fld("Modèle / référence","modele",d.modele)}
-   ${fld("Caractéristiques","caracteristiques",d.caracteristiques,{full:true,ph:"ex. C16 A courbe C ; 30 mA type A ; DN20 laiton ; 3,8 kW"})}
-   ${fld("Notes","notes",d.notes,{t:"textarea",rows:2})}
-  </div></div>
-  <div class="card section"><h3>Réseaux</h3><div class="form">${list("reseaux").sort((a,b)=>(a.nom||"").localeCompare(b.nom||"")).map(r=>`<label class="f check" for="cr_${esc(r.id)}"><input type="checkbox" id="cr_${esc(r.id)}" data-toggle="reseaux" data-v="${esc(r.id)}" ${(d.reseaux||[]).includes(r.id)?"checked":""}> ${esc(r.nom)}</label>`).join("")}</div><p class="note">Un composant placé sur un schéma lié à un réseau en fait automatiquement partie.</p></div>
-  ${S.editor.isNew?"":`<div class="card section"><h3>Présent dans</h3>
-   ${sch.length?`<div class="grid">${sch.map(s=>`<button class="card" style="text-align:left;cursor:pointer;font:inherit;color:inherit;display:flex;flex-direction:column;gap:6px" data-act="openSchema" data-id="${esc(s.id)}"><b>${esc(s.titre||"Sans titre")}</b><span class="note">${esc(SCHEMA_TYPES[s.type]?.court||"")}</span>${pidThumb(s.pid,"pid-thumb","height:120px")}</button>`).join("")}</div>`:`<p class="note">Ce composant ne figure encore sur aucun schéma.</p>`}
-   ${its.length?`<h3>Interventions</h3><div class="list">${its.map(itemIntervention).join("")}</div>`:""}</div>`}
-  <div class="card">${attachments("fichiers",d.fichiers,{label:"Photos, fiches techniques, notices"})}</div>
-  <div class="editor-actions"><div class="row"><button class="btn primary" data-act="save">Enregistrer</button><button class="btn" data-act="cancel">Annuler</button></div>${S.editor.isNew?"":`<button class="btn danger" data-act="delete">Supprimer</button>`}</div>`;
-}
-
-/* ---------- Schémas ---------- */
-function schemaCard(s){return `<button class="card" style="text-align:left;cursor:pointer;font:inherit;color:inherit;display:flex;flex-direction:column;gap:8px" data-act="openSchema" data-id="${esc(s.id)}">
-  <span class="spread"><b>${esc(s.titre||"Sans titre")}</b><span class="pill neutral">${esc(SCHEMA_TYPES[s.type]?.court||"")}</span></span>
-  <span class="note">${esc(S.data.reseaux[s.reseauId]?.nom||"Sans réseau")} · ${schemaComps(s).length} composant(s)${s.source?.kind==="ia"?" · généré par IA":""}</span>
-  ${pidEmpty(s.pid)?`<span class="pid-thumb-empty">Schéma vide</span>`:pidThumb(s.pid,"pid-thumb","height:150px")}</button>`}
-function slistHtml(){const t=S.filter.st||"";const ss=list("schemas").filter(s=>!t||s.type===t).sort((a,b)=>(a.type||"").localeCompare(b.type||"")||(a.titre||"").localeCompare(b.titre||""));
-  return ss.length?`<div class="grid">${ss.map(schemaCard).join("")}</div>`:`<div class="list"><div class="empty">Aucun schéma${t?" de ce type":""}. Créez-en un ou générez-le avec l'IA.</div></div>`}
-function vSchemas(){
-  return `<div class="spread"><h2>Schémas</h2><div class="row">${S.sample?`<button class="btn" data-act="aiSchema">Générer avec l'IA</button>`:""}<button class="btn primary" data-act="newSchema">Nouveau schéma</button></div></div>
-  <p class="note">P&ID (ISO 10628-2 / ISO 14617), schéma unifilaire, plan de tableau et plan de position (IEC 60617). Les symboles renvoient aux composants partagés.</p>
-  <div class="toolbar"><select id="fst2" data-filter="st"><option value="">Tous les types</option>${Object.entries(SCHEMA_TYPES).map(([k,v])=>`<option value="${k}" ${k===S.filter.st?"selected":""}>${esc(v.n)}</option>`).join("")}</select></div>
-  <div id="slist">${slistHtml()}</div>`;
-}
-function newSchemaModal(reseauId=""){
-  modal(`<div class="spread"><h3>Nouveau schéma</h3><button class="btn small" id="ns_x">Fermer</button></div>
-   <div class="form"><label class="f" for="ns_t"><span>Titre</span><input id="ns_t" placeholder="ex. Unifilaire tableau principal"></label>
-   <label class="f" for="ns_type"><span>Type</span><select id="ns_type">${Object.entries(SCHEMA_TYPES).map(([k,v])=>`<option value="${k}">${esc(v.n)}</option>`).join("")}</select></label>
-   <label class="f" for="ns_r"><span>Réseau</span><select id="ns_r"><option value="">—</option>${list("reseaux").map(r=>`<option value="${esc(r.id)}" ${r.id===reseauId?"selected":""}>${esc(r.nom)}</option>`).join("")}</select></label></div>
-   <div class="row" style="justify-content:flex-end"><button class="btn primary" id="ns_go">Créer et dessiner</button></div>`,m=>{
-    $("#ns_x",m).onclick=closeModal;
-    $("#ns_go",m).onclick=()=>{const d={titre:$("#ns_t",m).value.trim()||"Nouveau schéma",type:$("#ns_type",m).value,reseauId:$("#ns_r",m).value,pid:{symbols:[],lines:[],texts:[]}};closeModal();openSchema(null,{draft:d})}});
-}
-
-/* ---------- Réseaux ---------- */
-function vReseaux(){
-  const rs=list("reseaux").sort((a,b)=>(a.nom||"").localeCompare(b.nom||""));
-  return `<div class="spread"><h2>Réseaux</h2><button class="btn primary" data-act="newReseau">Nouveau réseau</button></div>
-  <p class="note">Un réseau regroupe ses schémas et la nomenclature des composants qui y figurent.</p>
-  ${rs.length?`<div class="grid">${rs.map(r=>{const sc=list("schemas").filter(s=>s.reseauId===r.id),first=sc.find(s=>!pidEmpty(s.pid));return `<button class="card" style="text-align:left;cursor:pointer;font:inherit;color:inherit;display:flex;flex-direction:column;gap:8px" data-act="openReseau" data-id="${esc(r.id)}">
-   <span class="row"><span class="net-swatch" style="background:${RESEAU_TYPES[r.type]||RESEAU_TYPES.Autre}"></span><b>${esc(r.nom||"Sans nom")}</b></span>
-   <span class="note">${esc(r.type||"")} · ${sc.length} schéma(s) · ${reseauComps(r.id).length} composant(s)</span>
-   ${first?pidThumb(first.pid,"pid-thumb","height:150px"):""}</button>`}).join("")}</div>`:`<div class="list"><div class="empty">Aucun réseau documenté.</div></div>`}`;
-}
-function edReseau(){
-  const d=S.editor.draft,sc=S.editor.isNew?[]:list("schemas").filter(s=>s.reseauId===S.editor.id),comps=S.editor.isNew?[]:reseauComps(S.editor.id);
-  return `<div class="editor-head"><a href="#reseaux" data-act="cancel">← Réseaux</a><div class="row"><span class="net-swatch" style="background:${RESEAU_TYPES[d.type]||RESEAU_TYPES.Autre}"></span><h2>${S.editor.isNew?"Nouveau réseau":esc(d.nom)}</h2></div></div>
-  <div class="card section"><div class="form">
-   ${fld("Nom du réseau","nom",d.nom,{ph:"ex. Eau chaude sanitaire"})}
-   <label class="f" for="f_rtype"><span>Type de réseau</span><select id="f_rtype" data-b="type" data-rerender="1"><option value="">—</option>${Object.keys(RESEAU_TYPES).map(k=>`<option ${k===d.type?"selected":""}>${esc(k)}</option>`).join("")}</select></label>
-   ${fld("Point d'entrée / origine","origine",d.origine,{ph:"ex. compteur d'eau en cave"})}
-   ${fld("Description","description",d.description,{t:"textarea"})}
-  </div></div>
-  <div class="card section"><div class="hd"><h3>Schémas</h3>${S.editor.isNew?"":`<div class="row">${S.sample?`<button class="btn small" data-act="aiSchema" data-res="${esc(S.editor.id)}">Générer avec l'IA</button>`:""}<button class="btn small" data-act="newSchema" data-res="${esc(S.editor.id)}">Nouveau schéma</button></div>`}</div>
-   ${S.editor.isNew?`<p class="note">Enregistrez d'abord le réseau pour lui associer des schémas.</p>`:sc.length?`<div class="grid">${sc.map(schemaCard).join("")}</div>`:`<div class="pid-thumb-empty">Aucun schéma lié à ce réseau.</div>`}</div>
-  <div class="card">${attachments("schemas",d.schemas,{label:"Documents importés (scan, photo, PDF)",accept:"image/*,application/pdf,image/svg+xml"})}</div>
-  <div class="card section"><h3>Nomenclature</h3>
-   ${comps.length?`<div class="tbl-wrap"><table class="t" style="min-width:640px"><thead><tr><th style="width:90px">Repère</th><th>Désignation</th><th style="width:70px">Classe</th><th>Localisation</th><th>Caractéristiques</th></tr></thead><tbody>
-   ${comps.map(c=>`<tr style="cursor:pointer" data-act="openComposant" data-id="${esc(c.id)}"><td class="mono" style="padding:8px">${esc(c.repere)}</td><td style="padding:8px">${esc(c.nom)}</td><td class="mono" style="padding:8px">${esc(c.code||"")}</td><td style="padding:8px">${esc(c.localisation||"")}</td><td style="padding:8px">${esc(c.caracteristiques||"")}</td></tr>`).join("")}</tbody></table></div>`:`<p class="note">Les composants placés sur les schémas de ce réseau, ou rattachés depuis leur fiche, apparaissent ici.</p>`}</div>
-  <div class="editor-actions"><div class="row"><button class="btn primary" data-act="save">Enregistrer</button><button class="btn" data-act="cancel">Annuler</button></div><div class="row">${S.downloads&&!S.editor.isNew?`<button class="btn" data-act="pdfReseau">PDF du réseau</button>`:""}${S.editor.isNew?"":`<button class="btn danger" data-act="delete">Supprimer</button>`}</div></div>`;
-}
-
 /* ---------- Le bien ---------- */
 function vBien(){
   if(!S.editor){const d=clone(S.bien);if(!d.coupures)d.coupures=COUPURES_DEFAUT.map(o=>({organe:o,localisation:""}));S.editor={kind:"bien",inline:true,draft:d}}
@@ -645,17 +540,16 @@ function edType(){
   <div class="editor-actions"><div class="row"><button class="btn primary" data-act="save">Enregistrer</button><button class="btn" data-act="cancel">Annuler</button></div>${S.editor.isNew?"":`<button class="btn danger" data-act="delete">Supprimer</button>`}</div>`;
 }
 
-function renderEditor(){return ({financement:edFinancement,projet:edProjet,intervention:edIntervention,entretien:edEntretien,config:edConfig,reseau:edReseau,bien:edBien,type:edType,composant:edComposant,rgie:edRgie})[S.editor.kind]()}
+function renderEditor(){return ({financement:edFinancement,projet:edProjet,intervention:edIntervention,entretien:edEntretien,config:edConfig,bien:edBien,type:edType})[S.editor.kind]()}
 
 /* ====================== Enregistrement ====================== */
-const KIND_COL={projet:"projets",intervention:"interventions",entretien:"entretiens",config:"configurations",reseau:"reseaux",type:"types",composant:"composants"};
-const KIND_VIEW={financement:"projets",projet:"projets",intervention:"interventions",entretien:"entretiens",config:"configurations",reseau:"reseaux",type:"modeles",bien:"bien",composant:"composants",rgie:"rgie"};
+const KIND_COL={projet:"projets",intervention:"interventions",entretien:"entretiens",config:"configurations",type:"types"};
+const KIND_VIEW={financement:"projets",projet:"projets",intervention:"interventions",entretien:"entretiens",config:"configurations",type:"modeles",bien:"bien"};
 function slugKey(s,i){return (s||"champ").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"").slice(0,30)||"champ_"+i}
 async function save(){
   const ed=S.editor,d=clone(ed.draft);d.updatedAt=new Date().toISOString();
   try{
     if(ed.kind==="bien"){await S.db.doc("settings/bien").set(d);toast("Identification enregistrée");S.editor=null;render();return}
-    if(ed.kind==="rgie"){await S.db.doc("settings/rgie").set(d);toast("Dossier RGIE enregistré");S.editor=null;render();return}
     if(ed.kind==="financement"){d.projets=(d.projets||[]).filter(id=>S.data.projets[id]);await S.db.doc("settings/financement").set(d);toast("Dossier de financement enregistré");S.editor=null;render();return}
     if(ed.kind==="intervention"&&!d.titre){toast("Donnez un titre au chantier.");return}
     if(ed.kind==="projet"){if(!d.titre){toast("Donnez un titre au projet.");return}d.statut=d.statut||"Idée";d.taches=(d.taches||[]).filter(t=>t.txt);d.liens=(d.liens||[]).filter(l=>l.url||l.titre);d.journal=(d.journal||[]).filter(j=>j.texte||j.lien);(d.calculs||[]).forEach(c=>{if(c.lignes)c.lignes=c.lignes.filter(l=>l.nom||l.expr)})}
@@ -737,7 +631,6 @@ async function pdfIntervention(d){
   const det=t.champs.map(c=>{let v=(d.champs||{})[c.k];if(c.t==="checkbox")v=v?"Oui":"";else if(c.t==="date")v=fmtD(v);else if(v&&c.u)v=v+" "+c.u;return[c.l,v]}).filter(r=>r[1]);
   const lib=(d.libres||[]).filter(r=>r.label||r.valeur).map(r=>[r.label,r.valeur]);
   if(det.length||lib.length){y=h2(doc,y,"Détails - "+t.nom);y=tbl(doc,y,null,[...det,...lib],{kv:true})}
-  const icps=(d.composants||[]).map(id=>S.data.composants[id]).filter(Boolean);if(icps.length){y=h2(doc,y,"Composants concernés");y=tbl(doc,y,COMP_HEAD,compRows(icps),{cols:COMP_COLS})}
   y=para(doc,y,"Description des travaux",d.description);
   y=para(doc,y,"Éléments cachés et réseaux",d.caches);
   y=para(doc,y,"Risques pour une intervention future",d.risques);
@@ -745,65 +638,6 @@ async function pdfIntervention(d){
   const pcs=PIECES.map(([k,l])=>[l,(d.pieces||{})[k]?"Disponible":"-"]);y=h2(doc,y,"Pièces disponibles");y=tbl(doc,y,null,pcs,{kv:true});
   y=await photosPdf(doc,y,"Photos",d.photos);
   await saveDoc(doc,`DIU_${fileSafe(d.numero||"")}_${fileSafe(d.titre||"intervention")}.pdf`);
-}
-let S2P=null;
-function loadSvg2pdf(){if(window.svg2pdf?.svg2pdf)return Promise.resolve(true);if(!S2P)S2P=addScript("https://cdnjs.cloudflare.com/ajax/libs/svg2pdf.js/2.2.4/svg2pdf.umd.min.js").then(()=>!!window.svg2pdf?.svg2pdf).catch(()=>{S2P=null;return false});return S2P}
-const TS=s=>T(String(s??"").replace(/Δ/g,"D").replace(/[⏚⏛]/g,""));
-/* Dessine un schéma dans le PDF : vectoriel (svg2pdf, léger et net à tout zoom), sinon image JPEG ~200 dpi. Renvoie {w,h}. */
-async function pdfPid(doc,pid,comps,x,y,maxW,maxH){
-  const st=pidStandalone(pid,comps,true);let w=maxW,h=w*st.h/st.w;if(h>maxH){h=maxH;w=h*st.w/st.h}const ox=x+(maxW-w)/2;
-  if(await loadSvg2pdf()){const el=new DOMParser().parseFromString(st.svg,"image/svg+xml").documentElement;
-    el.querySelectorAll("[font-family]").forEach(n=>n.setAttribute("font-family","helvetica"));
-    el.querySelectorAll("[font-weight]").forEach(n=>{const v=+n.getAttribute("font-weight");if(v)n.setAttribute("font-weight",v>=600?"700":"400")});
-    el.querySelectorAll("text:not([font-weight])").forEach(n=>n.setAttribute("font-weight","400"));
-    el.querySelectorAll("[marker-end],[marker-start]").forEach(n=>{const pts=[...(n.getAttribute("d")||"").matchAll(/(-?[\d.]+)[ ,](-?[\d.]+)/g)].map(m=>[+m[1],+m[2]]),sw=+n.getAttribute("stroke-width")||2;
-      const arrow=(att,a,b)=>{const id=(n.getAttribute(att)||"").match(/#([^)]+)/)?.[1],mk=id&&el.querySelector("#"+CSS.escape(id));if(!mk||!a||!b)return;const col=mk.querySelector("path")?.getAttribute("fill")||n.getAttribute("stroke");
-        const dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy)||1,ux=dx/L,uy=dy/L,len=4.5*sw,hw=len/2,bx=b[0]-ux*len,by=b[1]-uy*len;
-        const tri=document.createElementNS("http://www.w3.org/2000/svg","path");tri.setAttribute("d",`M${b[0]} ${b[1]}L${bx-uy*hw} ${by+ux*hw}L${bx+uy*hw} ${by-ux*hw}Z`);tri.setAttribute("fill",col);tri.setAttribute("stroke","none");n.parentNode.insertBefore(tri,n.nextSibling);n.removeAttribute(att)};
-      if(pts.length>1){arrow("marker-end",pts[pts.length-2],pts[pts.length-1]);arrow("marker-start",pts[1],pts[0])}});
-    el.querySelectorAll("defs marker").forEach(n=>n.remove());
-    el.querySelectorAll("text").forEach(t=>{t.querySelectorAll("tspan").forEach(sp=>{if(!sp.children.length)sp.textContent=TS(sp.textContent)});if(!t.children.length)t.textContent=TS(t.textContent);
-      if(t.getAttribute("paint-order")==="stroke"){t.setAttribute("stroke","none");t.removeAttribute("stroke-width");t.removeAttribute("paint-order")}else if(!t.getAttribute("stroke"))t.setAttribute("stroke","none")});
-    el.querySelectorAll("g[transform] path[fill='#ffffff']").forEach(n=>{if(/M[^M]*L[^M]*V[^M]*L/.test(n.getAttribute("d")||""))n.setAttribute("fill","none")});
-    const box=document.createElement("div");box.style.cssText="position:fixed;left:-99999px;top:0;width:10px;height:10px;overflow:hidden";box.appendChild(el);document.body.appendChild(box);
-    try{const o={x:ox,y,width:w,height:h};if(typeof doc.svg==="function")await doc.svg(el,o);else await window.svg2pdf.svg2pdf(el,doc,o);return{w,h,x:ox}}catch(e){try{console.warn("svg2pdf",e)}catch{}}finally{box.remove()}}
-  const dpi=200,px=Math.max(w,h)/25.4*dpi,im=await pidPng(pid,px/Math.max(st.w,st.h),comps);
-  doc.addImage(im.canvas.toDataURL("image/jpeg",.9),"JPEG",ox,y,w,h,undefined,"FAST");return{w,h,x:ox}}
-async function schemaImg(doc,y,sc,comps,maxH=200){
-  if(pidEmpty(sc.pid))return y;
-  try{const st=pidStandalone(sc.pid,comps);let h=180*st.h/st.w;if(h>maxH)h=maxH;
-    y=ensure(doc,y,h+4);doc.setDrawColor(211,218,225);doc.rect(15,y,180,h);await pdfPid(doc,sc.pid,comps,15,y,180,h);return y+h+6}
-  catch{return para(doc,y,"Schéma","Le schéma n'a pas pu être converti en image.")}
-}
-const compRows=cs=>cs.map(c=>[c.repere,c.nom,c.code||"",c.localisation||"",c.caracteristiques||""]);
-const COMP_HEAD=["Repère","Désignation","Classe","Localisation","Caractéristiques"],COMP_COLS={0:{cellWidth:20},2:{cellWidth:14}};
-async function pdfRgie(sc,comps){
-  const doc=newDoc("landscape");if(!doc)return;toast("Préparation du PDF…",1800);const C=comps||S.data.composants;
-  doc.setFont("helvetica","bold");doc.setFontSize(11);doc.setTextColor(...INK);doc.text(T(sc.titre||"Document RGIE"),10,9);
-  try{await pdfPid(doc,sc.pid,C,10,13,277,186)}catch{doc.text("Le schéma n'a pas pu être converti en image.",10,30)}
-  const m=S.rgie;if(sc.rgie?.kind==="unifilaire"&&m){doc.addPage("a4","landscape");let y=pdfHead(doc,"RGIE Livre 1 - section 3.1.2","Tableau des circuits",T(m.general?.adresse||""));
-    const D=Object.fromEntries((m.ddr||[]).map(d=>[d.id,d])),Pc=Object.fromEntries((m.pieces||[]).map(p=>[p.id,p]));
-    tbl(doc,y,["Circuit","Protection","Différentiel amont","Canalisation","Pose","Points","Usage"],(m.circuits||[]).filter(c=>c.tableau===sc.rgie.tableau).map(c=>[c.lettre,rgProtTxt(c.prot),D[c.ddr]?`${D[c.ddr].ident} (${rgDdrTxt(D[c.ddr])})`:"-",[c.cable?.type,(c.cable?.cond||"")+(c.cable?.section||"")+" mm²"].filter(Boolean).join(" "),c.cable?.pose||"",(c.points||[]).map((p,i)=>rgRef(c,i)+" "+(RG_KINDS[p.kind]?.n||"")+(Pc[p.piece]?" ("+Pc[p.piece].nom+")":"")).join(" ; "),c.usage||""]),{cols:{0:{cellWidth:16},6:{cellWidth:40}}})}
-  await saveDoc(doc,`${fileSafe(sc.titre||"rgie")}.pdf`);
-}
-async function pdfSchema(sc,comps){
-  if(sc.rgie)return pdfRgie(sc,comps);
-  const doc=newDoc();if(!doc)return;toast("Préparation du PDF…",1800);const t=SCHEMA_TYPES[sc.type]||SCHEMA_TYPES.pid,C=comps||S.data.composants;
-  let y=pdfHead(doc,t.n,sc.titre||"Schéma",S.data.reseaux[sc.reseauId]?.nom?("Réseau : "+S.data.reseaux[sc.reseauId].nom):"");
-  y=await schemaImg(doc,y,sc,C,215);
-  y=tbl(doc,y,null,[["Titre",sc.titre],["Type",t.n],["Réseau",S.data.reseaux[sc.reseauId]?.nom||"-"],["Normes",t.norme],["Date",fmtD((sc.updatedAt||new Date().toISOString()).slice(0,10))],["Origine",sc.source?.kind==="ia"?"Généré par IA puis vérifié":"Dessiné manuellement"]],{kv:true});
-  const ids=[...new Set((sc.pid?.symbols||[]).map(s=>s.cid).filter(Boolean))],cs=ids.map(id=>C[id]).filter(Boolean).sort((a,b)=>repSort(a.repere,b.repere));
-  if(cs.length){y=h2(doc,y,"Nomenclature (IEC 81346-2)");y=tbl(doc,y,COMP_HEAD,compRows(cs),{cols:COMP_COLS})}
-  await saveDoc(doc,`${fileSafe(sc.titre||"schema")}.pdf`);
-}
-async function pdfReseau(d){
-  const doc=newDoc();if(!doc)return;toast("Préparation du PDF…",1800);const rid=S.editor?.id;
-  let y=pdfHead(doc,"Réseau - "+(d.type||""),d.nom||"Réseau",d.origine?("Origine : "+d.origine):"");
-  y=para(doc,y,"Description",d.description);
-  for(const sc of list("schemas").filter(s=>s.reseauId===rid)){y=h2(doc,y,`${SCHEMA_TYPES[sc.type]?.court||"Schéma"} - ${sc.titre||""}`);y=await schemaImg(doc,y,sc)}
-  const cs=reseauComps(rid);if(cs.length){y=h2(doc,y,"Nomenclature (IEC 81346-2)");y=tbl(doc,y,COMP_HEAD,compRows(cs),{cols:COMP_COLS})}
-  y=await photosPdf(doc,y,"Documents importés",d.schemas);
-  await saveDoc(doc,`Reseau_${fileSafe(d.nom||"reseau")}.pdf`);
 }
 async function pdfDiu(){
   const doc=newDoc();if(!doc)return;toast("Préparation du DIU complet…",2000);const b=S.bien;
@@ -816,9 +650,6 @@ async function pdfDiu(){
   const rk=its.filter(i=>i.risques||i.caches);if(rk.length){y=h2(doc,y,"Risques et éléments cachés");y=tbl(doc,y,["N°","Localisation","Éléments cachés","Risques"],rk.map(i=>[i.numero,i.localisation,i.caches,i.risques]),{cols:{0:{cellWidth:18}}})}
   const ents=list("entretiens").sort((a,b)=>etatEntretien(a).n-etatEntretien(b).n);
   if(ents.length){y=h2(doc,y,"Entretiens périodiques");y=tbl(doc,y,["Élément","Fréquence","Prestataire","Dernier","Prochain"],ents.map(e=>[e.element+(e.obligatoire?" (obligatoire)":""),e.frequence?e.frequence+" mois":"",e.prestataire,fmtD(dernierEntretien(e)),fmtD(prochainEntretien(e))]))}
-  const cps=compList();if(cps.length){y=h2(doc,y,"Composants (IEC 81346-2)");y=tbl(doc,y,COMP_HEAD,compRows(cps),{cols:COMP_COLS})}
-  for(const r of list("reseaux").sort((a,b)=>(a.nom||"").localeCompare(b.nom||""))){const scs=list("schemas").filter(x=>x.reseauId===r.id&&!pidEmpty(x.pid));if(!scs.length)continue;y=h2(doc,y,"Réseau - "+r.nom);for(const sc of scs){y=ensure(doc,y,12);doc.setFont("helvetica","normal");doc.setFontSize(9);doc.setTextColor(...MUTED);doc.text(T((SCHEMA_TYPES[sc.type]?.court||"")+" - "+(sc.titre||"")),15,y);y+=3;y=await schemaImg(doc,y,sc,undefined,170)}}
-  const orph=list("schemas").filter(x=>!x.reseauId&&!pidEmpty(x.pid));for(const sc of orph){y=h2(doc,y,(SCHEMA_TYPES[sc.type]?.court||"Schéma")+" - "+(sc.titre||""));y=await schemaImg(doc,y,sc,undefined,170)}
   const cs=list("configurations");if(cs.length){y=h2(doc,y,"Configurations documentées");y=tbl(doc,y,["Système","Configuration","Version","Date","Sauvegarde"],cs.map(c=>[c.systeme,c.titre,c.version,fmtD(c.date),c.sauvegarde]))}
   await saveDoc(doc,`DIU_complet_${today()}.pdf`);
 }
@@ -834,1020 +665,11 @@ async function importJson(file){
   toast(`${n} élément(s) importé(s)${ko?`, ${ko} en échec`:""}.`,5000);S.editor=null;render()}
 async function exportJson(){
   const docs=[];COLS.forEach(c=>list(c).forEach(d=>{const {id,...data}=d;docs.push({path:c+"/"+id,data})}));
-  [["bien",S.bien],["rgie",S.rgie],["financement",S.fin],["plan",S.plan]].forEach(([k,v])=>{if(v&&Object.keys(v).length)docs.push({path:"settings/"+k,data:v})});
+  [["bien",S.bien],["financement",S.fin],["plan",S.plan]].forEach(([k,v])=>{if(v&&Object.keys(v).length)docs.push({path:"settings/"+k,data:v})});
   const out={format:"carnet-technique-maison",version:2,exporte:new Date().toISOString(),docs};
   try{await S.downloads.save({filename:`carnet_maison_${today()}.json`,data:JSON.stringify(out,null,2)});toast("Export prêt")}catch(e){if(e.code!=="declined")toast("Export impossible.")}
 }
 
-/* ====================== Schémas : bibliothèque de symboles ====================== */
-const GRID=10,snapv=v=>Math.round(v/GRID)*GRID,uid=()=>Math.random().toString(36).slice(2,10);
-const SCHEMA_TYPES={
- pid:{n:"P&ID (tuyauterie et instrumentation)",court:"P&ID",norme:"ISO 10628-2 / ISO 14617 · instruments IEC 62424 · repères IEC 81346-2",lien:"Tuyauterie",style:"principal"},
- unifilaire:{n:"Schéma unifilaire",court:"Unifilaire",norme:"Symboles IEC 60617 · repères IEC 81346-2",lien:"Conducteur",style:"cable"},
- tableau:{n:"Plan de tableau (vue de face)",court:"Plan de tableau",norme:"Symboles IEC 60617 · repères IEC 81346-2",lien:"Liaison",style:"rail"},
- position:{n:"Plan de position (implantation)",court:"Plan de position",norme:"Symboles d'installation IEC 60617 · repères IEC 81346-2",lien:"Liaison",style:"mur"}
-};
-const LSTYLES={principal:{n:"Tuyauterie principale",w:3,da:""},secondaire:{n:"Tuyauterie secondaire",w:2,da:""},signal:{n:"Signal / commande",w:1.5,da:"6 4"},enterre:{n:"Enterré / encastré",w:2.5,da:"14 4 3 4"},
- cable:{n:"Conducteur / câble",w:1.8,da:""},barre:{n:"Jeu de barres",w:5,da:""},rail:{n:"Rail DIN",w:7,da:"",fixed:"#9aa3ad"},mur:{n:"Mur / cloison",w:7,da:"",fixed:"ink"}};
-const PID_COLORS={"Encre (noir)":"ink",...RESEAU_TYPES};
-/* Classes IEC 81346-2:2019 utilisées (code → libellé) */
-const CODES={A:"Équipement multifonction",BF:"Mesure de débit (compteur d'eau)",BH:"Mesure d'énergie (compteur kWh)",BL:"Mesure de niveau",BM:"Mesure d'humidité",BP:"Mesure de pression (manomètre)",BQ:"Détection de concentration (fumée, gaz)",BT:"Mesure de température (sonde, thermostat)",BX:"Capteur audiovisuel (caméra)",BZ:"Détection de présence / comptage",
- CC:"Stockage électrochimique (batterie)",CF:"Stockage d'information (NVR, NAS)",CL:"Enceinte ouverte (regard, bac)",CM:"Enceinte fermée (réservoir, coffret, tableau)",CP:"Stockage thermique (ballon)",
- EA:"Éclairage",EB:"Chauffage électrique",EG:"Transfert thermique (échangeur)",EM:"Chauffage par combustion (chaudière)",EP:"Émetteur thermique (radiateur)",EQ:"Production de froid (PAC, climatisation)",
- FA:"Protection contre les surtensions",FB:"Protection différentielle",FC:"Protection contre les surintensités (fusible, disjoncteur divisionnaire)",FL:"Protection contre la pression (soupape, vase d'expansion)",FM:"Protection incendie",
- GC:"Production photovoltaïque",GP:"Pompe / circulateur",GQ:"Ventilateur / compresseur",HQ:"Filtration",KF:"Traitement de signaux (relais, module domotique, routeur)",MA:"Moteur électrique",
- QA:"Commutation de puissance (disjoncteur général, contacteur)",QB:"Sectionnement (interrupteur-sectionneur)",QM:"Vanne d'arrêt / robinet",QN:"Vanne de régulation ou de mélange",RM:"Clapet anti-retour",
- SF:"Commande manuelle (interrupteur, bouton)",TA:"Transformateur",TB:"Convertisseur (onduleur, chargeur)",XD:"Raccordement électrique (prise, bornier)"};
-const stub=s=>`<path d="${s}"/>`,SQB=b=>`<rect x="-11" y="-11" width="22" height="22" fill="${b}"/>`;
-const SYM={
- /* ---- P&ID : ISO 10628-2 / ISO 14617 ---- */
- vanne:{n:"Vanne d'arrêt",c:"QM",cat:"Robinetterie",r:12,ports:[[-20,0],[20,0]],d:(i,b)=>stub("M-20 0h6M14 0h6")+`<path d="M-14 -9L14 9V-9L-14 9Z" fill="${b}"/>`},
- vanne3:{n:"Vanne 3 voies",c:"QN",cat:"Robinetterie",r:16,ports:[[-20,0],[20,0],[0,20]],d:(i,b)=>stub("M-20 0h6M14 0h6M0 20v-6")+`<path d="M-14 -9L0 0L-14 9ZM14 -9L0 0L14 9ZM-9 14L0 0L9 14Z" fill="${b}"/>`},
- clapet:{n:"Clapet anti-retour",c:"RM",cat:"Robinetterie",r:12,ports:[[-20,0],[20,0]],d:(i,b)=>stub("M-20 0h6M14 0h6")+`<path d="M-14 -9L0 0L-14 9Z" fill="${b}"/><path d="M14 -9L0 0L14 9Z" fill="${i}"/>`},
- reducteur:{n:"Réducteur de pression",c:"QN",cat:"Robinetterie",r:16,ports:[[-20,0],[20,0]],d:(i,b)=>stub("M-20 0h6M14 0h6M0 0V-16M-7 -16h14")+`<path d="M-14 -9L14 9V-9L-14 9Z" fill="${b}"/>`},
- secu:{n:"Soupape de sécurité",c:"FL",cat:"Robinetterie",r:18,ports:[[-20,0],[0,20]],d:(i,b)=>stub("M-20 0h6M0 20v-6")+`<path d="M-14 -9L0 0L-14 9ZM-9 14L0 0L9 14Z" fill="${b}"/>`+stub("M0 0l6 -4l-12 -4l12 -4l-12 -4l6 -3")},
- mitigeur:{n:"Mitigeur thermostatique",c:"QN",cat:"Robinetterie",r:12,ports:[[-20,0],[20,0],[0,20]],d:(i,b)=>stub("M-20 0h10M10 0h10M0 20v-10")+`<circle r="10" fill="${b}"/><text y="4" text-anchor="middle" font-size="11" fill="${i}" stroke="none">T</text>`},
- filtre:{n:"Filtre",c:"HQ",cat:"Robinetterie",r:12,ports:[[-20,0],[20,0]],d:(i,b)=>stub("M-20 0h8M12 0h8")+`<path d="M0 -12L12 0L0 12L-12 0Z" fill="${b}"/><path d="M-6 -6L6 6" stroke-dasharray="2 2"/>`},
- purgeur:{n:"Purgeur d'air",c:"QM",cat:"Robinetterie",r:12,ports:[[0,20]],d:(i,b)=>stub("M0 20V6")+`<path d="M-7 6H7L0 -6Z" fill="${b}"/>`},
- robinet:{n:"Point de puisage",c:"QM",cat:"Robinetterie",r:10,ports:[[-20,0]],d:(i,b)=>stub("M-20 0H4V8M-6 -8H6M0 -8V0")},
- pompe:{n:"Pompe / circulateur",c:"GP",cat:"Équipement",r:12,ports:[[-20,0],[20,0]],d:(i,b)=>stub("M-20 0h8M12 0h8")+`<circle r="12" fill="${b}"/>`+stub("M-6 -10.4L12 0L-6 10.4")},
- compteur:{n:"Compteur d'eau",c:"BF",cat:"Instrument",r:12,ports:[[-20,0],[20,0]],d:(i,b)=>stub("M-20 0h8M12 0h8")+`<rect x="-12" y="-10" width="24" height="20" fill="${b}"/><path d="M-12 4H12"/>`},
- reservoir:{n:"Réservoir / citerne",c:"CM",cat:"Équipement",r:22,ports:[[-30,0],[30,0],[0,-18],[0,18]],d:(i,b)=>`<rect x="-30" y="-18" width="60" height="36" rx="9" fill="${b}"/>`,inside:true},
- ballon:{n:"Ballon d'eau chaude",c:"CP",cat:"Équipement",r:28,ports:[[0,-26],[0,26],[-14,0],[14,0]],d:(i,b)=>`<rect x="-14" y="-26" width="28" height="52" rx="12" fill="${b}"/>`},
- chaudiere:{n:"Chaudière",c:"EM",cat:"Équipement",r:22,ports:[[-22,8],[22,8],[0,-20],[0,20]],d:(i,b)=>`<rect x="-22" y="-20" width="44" height="40" rx="3" fill="${b}"/><path d="M0 12c-7 -4 -7 -12 0 -22c7 10 7 18 0 22Z"/>`},
- echangeur:{n:"Échangeur de chaleur",c:"EG",cat:"Équipement",r:16,ports:[[-20,0],[20,0],[0,-20],[0,20]],d:(i,b)=>stub("M-20 0h6M14 0h6M0 -20v6M0 14v6")+`<circle r="14" fill="${b}"/><path d="M-10 -6L-3 6L3 -6L10 6"/>`},
- vase:{n:"Vase d'expansion",c:"FL",cat:"Équipement",r:14,ports:[[0,20]],d:(i,b)=>stub("M0 20v-8")+`<circle r="12" fill="${b}"/><path d="M-12 0H12"/>`},
- radiateur:{n:"Radiateur",c:"EP",cat:"Équipement",r:14,ports:[[-20,8],[20,8]],d:(i,b)=>`<rect x="-20" y="-12" width="40" height="24" fill="${b}"/>`+stub("M-12 -12v24M-4 -12v24M4 -12v24M12 -12v24")},
- equipement:{n:"Équipement",c:"A",cat:"Équipement",r:22,ports:[[-30,0],[30,0],[0,-18],[0,18]],d:(i,b)=>`<rect x="-30" y="-18" width="60" height="36" rx="3" fill="${b}"/>`,inside:true},
- instrument:{n:"Instrument (IEC 62424)",c:"BT",cat:"Instrument",r:14,ports:[[0,20]],d:(i,b)=>stub("M0 20v-6")+`<circle r="14" fill="${b}"/>`,tagInside:true},
- manometre:{n:"Manomètre",c:"BP",cat:"Instrument",r:12,ports:[[0,20]],d:(i,b)=>stub("M0 20v-9")+`<circle r="11" fill="${b}"/>`+stub("M0 0L6 -6")+`<circle r="1.6" fill="${i}"/>`},
- thermometre:{n:"Thermomètre",c:"BT",cat:"Instrument",r:14,ports:[[0,20]],d:(i,b)=>stub("M0 20v-6")+`<rect x="-4" y="-16" width="8" height="20" rx="4" fill="${b}"/><circle cy="8" r="6" fill="${i}"/>`},
- regard:{n:"Regard / chambre de visite",c:"CL",cat:"Équipement",r:14,ports:[[-14,0],[14,0],[0,-14],[0,14]],d:(i,b)=>`<rect x="-14" y="-14" width="28" height="28" fill="${b}"/>`+stub("M-14 -14L14 14M14 -14L-14 14")},
- tableau:{n:"Tableau électrique",c:"CM",cat:"Électrique",r:18,ports:[[-24,0],[24,0],[0,-16],[0,16]],d:(i,b)=>`<rect x="-24" y="-16" width="48" height="32" fill="${b}"/><path d="M-24 16L24 -16V16Z" fill="${i}" fill-opacity=".18" stroke="none"/>`,inside:true},
- disjoncteur:{n:"Disjoncteur (horizontal)",c:"FC",cat:"Électrique",r:12,ports:[[-20,0],[20,0]],d:(i,b)=>stub("M-20 0H-9M9 0H20M-9 0L8 -9M-12 -3l6 6M-12 3l6 -6")},
- jonction:{n:"Raccord / nœud",nc:1,r:4,ports:[[0,0]],d:(i,b)=>`<circle r="3.5" fill="${i}" stroke="none"/>`},
- /* ---- Électricité : IEC 60617 (orientation verticale, alimentation par le haut) ---- */
- e_disj:{n:"Disjoncteur",c:"FC",cat:"Électrique",r:14,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-9M0 20V9M0 9L-8 -7M-3 -12L3 -6M3 -12L-3 -6")},
- e_diff:{n:"Interrupteur / disjoncteur différentiel",c:"FB",cat:"Électrique",r:16,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-9M0 20V9M0 9L-8 -7M-3 -12L3 -6M3 -12L-3 -6")+`<ellipse cx="0" cy="14" rx="7" ry="2.6"/>`+`<path d="M-7 14H-13V0H-5" stroke-dasharray="2 2"/>`},
- e_sect:{n:"Interrupteur-sectionneur",c:"QB",cat:"Électrique",r:14,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-9M0 20V9M0 9L-8 -7M-4 -9H4")},
- e_fus:{n:"Fusible",c:"FC",cat:"Électrique",r:12,ports:[[0,-20],[0,20]],d:(i,b)=>`<rect x="-4.5" y="-11" width="9" height="22" fill="${b}"/>`+stub("M0 -20V20")},
- e_contact:{n:"Contacteur / télérupteur",c:"QA",cat:"Électrique",r:14,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-9M0 20V9M0 9L-8 -7M-3.5 -9A3.5 3.5 0 0 1 3.5 -9")},
- e_relay:{n:"Relais / module domotique",c:"KF",cat:"Électrique",r:12,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-8M0 20V8")+`<rect x="-11" y="-8" width="22" height="16" fill="${b}"/>`},
- e_compteur:{n:"Compteur d'énergie",c:"BH",cat:"Électrique",r:14,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-12M0 20V12")+`<rect x="-12" y="-12" width="24" height="24" fill="${b}"/><text y="3.5" text-anchor="middle" font-size="9" fill="${i}" stroke="none">Wh</text>`},
- e_pv:{n:"Générateur photovoltaïque",c:"GC",cat:"Électrique",r:16,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-12M0 20V12")+`<rect x="-14" y="-12" width="28" height="24" fill="${b}"/>`+stub("M-14 12L14 -12M-26 -22L-17 -14M-17 -14h-4M-17 -14v-4M-20 -26L-11 -18M-11 -18h-4M-11 -18v-4")},
- e_ond:{n:"Onduleur / convertisseur",c:"TB",cat:"Électrique",r:14,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-13M0 20V13")+`<rect x="-13" y="-13" width="26" height="26" fill="${b}"/>`+stub("M-13 13L13 -13")+`<text x="-6" y="-2" text-anchor="middle" font-size="10" fill="${i}" stroke="none">=</text><text x="6" y="10" text-anchor="middle" font-size="10" fill="${i}" stroke="none">~</text>`},
- e_transfo:{n:"Transformateur",c:"TA",cat:"Électrique",r:16,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-14M0 20V14")+`<circle cy="-6" r="8"/><circle cy="6" r="8"/>`},
- e_moteur:{n:"Moteur",c:"MA",cat:"Électrique",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+`<circle r="11" fill="${b}"/><text y="4" text-anchor="middle" font-size="11" fill="${i}" stroke="none">M</text>`},
- e_chauff:{n:"Chauffage électrique",c:"EB",cat:"Électrique",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-10")+`<rect x="-12" y="-10" width="24" height="20" fill="${b}"/>`+stub("M-12 4L-2 -10M-6 10L8 -10M2 10L12 -4")},
- e_lampe:{n:"Point lumineux",c:"EA",cat:"Installation",r:10,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-9")+`<circle r="9" fill="${b}"/>`+stub("M-6.4 -6.4L6.4 6.4M6.4 -6.4L-6.4 6.4")},
- e_prise:{n:"Prise de courant",c:"XD",cat:"Installation",r:10,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-4M-10 -4H10")+`<path d="M-10 -4A10 10 0 0 0 10 -4" fill="${b}"/>`},
- e_prise_t:{n:"Prise avec terre",c:"XD",cat:"Installation",r:10,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-8M-10 -4H10M-7 -8H7")+`<path d="M-10 -4A10 10 0 0 0 10 -4" fill="${b}"/>`},
- e_inter:{n:"Interrupteur simple",c:"SF",cat:"Installation",r:10,ports:[[0,20]],d:(i,b)=>stub("M0 20V4M3 -3L12 -12M12 -12l4 4")+`<circle r="4" fill="${b}"/>`},
- e_va:{n:"Interrupteur va-et-vient",c:"SF",cat:"Installation",r:12,ports:[[0,20]],d:(i,b)=>stub("M0 20V4M3 -3L12 -12M12 -12l4 4M-3 3L-12 12M-12 12l-4 -4")+`<circle r="4" fill="${b}"/>`},
- e_bp:{n:"Bouton-poussoir",c:"SF",cat:"Installation",r:8,ports:[[0,20]],d:(i,b)=>stub("M0 20V6")+`<circle r="6" fill="${b}"/><circle r="2" fill="${i}"/>`},
- e_borne:{n:"Borne / bornier",c:"XD",cat:"Électrique",r:6,ports:[[0,-4],[0,4]],d:(i,b)=>`<circle r="4" fill="${b}"/>`},
- e_terre:{n:"Prise de terre",nc:1,r:10,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V0M-10 0H10M-6 4H6M-2 8H2")},
- e_four:{n:"Four",c:"EB",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+SQB(b)+stub("M-11 -5H11")+`<circle cy="3" r="2.4" fill="${i}"/>`},
- e_cuisson:{n:"Taque / cuisinière",c:"EB",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+SQB(b)+`<circle cx="-5" cy="-5" r="2.6"/><circle cx="5" cy="-5" r="2.6"/><circle cx="-5" cy="5" r="2.6"/><circle cx="5" cy="5" r="2.6"/>`},
- e_lavelinge:{n:"Lave-linge",c:"A",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+SQB(b)+`<circle r="7"/>`},
- e_sechelinge:{n:"Sèche-linge",c:"A",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+SQB(b)+`<circle r="7"/><circle r="2" fill="${i}"/>`},
- e_lavevaisselle:{n:"Lave-vaisselle",c:"A",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+SQB(b)+`<circle r="7"/>`+stub("M-7 0H7")},
- e_frigo:{n:"Réfrigérateur",c:"EQ",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+SQB(b)+stub("M-6 0H6M-3 -5.2L3 5.2M3 -5.2L-3 5.2")},
- e_congel:{n:"Congélateur",c:"EQ",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+SQB(b)+`<g stroke-width="1.4">${[[-5,-4],[5,-4],[0,5]].map(([x,y])=>`<path d="M${x-3} ${y}H${x+3}M${x-1.5} ${y-2.6}L${x+1.5} ${y+2.6}M${x+1.5} ${y-2.6}L${x-1.5} ${y+2.6}"/>`).join("")}</g>`},
- e_boiler:{n:"Chauffe-eau",c:"EB",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+SQB(b)+stub("M-7 -4q1.75 -3 3.5 0t3.5 0t3.5 0t3.5 0M-7 3q1.75 -3 3.5 0t3.5 0t3.5 0t3.5 0")},
- e_ventil:{n:"Ventilateur / hotte / VMC",c:"GQ",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+`<circle r="11" fill="${b}"/><path d="M0 0C5 -9 9 -3 0 0C-5 9 -9 3 0 0"/>`},
- e_volet:{n:"Volet / store motorisé",c:"MA",cat:"Installation",r:12,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-11")+SQB(b)+stub("M-4 7V-7M-6.5 -4L-4 -7L-1.5 -4M4 -7V7M1.5 4L4 7L6.5 4")},
- e_sonnette:{n:"Sonnette",c:"A",cat:"Installation",r:10,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-6")+`<path d="M-10 6A10 10 0 0 1 10 6Z" fill="${b}"/>`},
- e_data:{n:"Prise data / TV",c:"XD",cat:"Installation",r:10,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-8")+`<rect x="-8" y="-8" width="16" height="16" fill="${b}"/><text y="3.5" text-anchor="middle" font-size="9" fill="${i}" stroke="none">D</text>`},
- e_boite:{n:"Boîte de connexion",c:"XD",cat:"Installation",r:7,ports:[[0,-20]],d:(i,b)=>stub("M0 -20V-6")+`<circle r="6" fill="${b}"/><circle r="1.8" fill="${i}"/>`},
- e_batt:{n:"Batterie",c:"CC",cat:"Électrique",r:12,ports:[[0,-20],[0,20]],d:(i,b)=>stub("M0 -20V-3M-11 -3H11M0 3V20")+`<path d="M-6 3H6" stroke-width="4"/>`},
- module:{n:"Module DIN",c:"FC",cat:"Électrique",resize:1,ports:[[0,-36],[0,36]],d:(i,b,s)=>{const W=18*Math.max(1,+s.w||1);return `<rect x="${-W/2}" y="-36" width="${W}" height="72" rx="2" fill="${b}"/><rect x="-3" y="-8" width="6" height="12" rx="1"/>`}},
- cadre:{n:"Cadre (pièce, coffret, zone)",nc:1,resize:1,ports:[],d:(i,b,s)=>{const W=+s.w||200,H=+s.h||120;return `<rect x="${-W/2}" y="${-H/2}" width="${W}" height="${H}" stroke-width="1.5"/>`}}
-};
-const PAL={
- pid:[["Robinetterie",["vanne","vanne3","clapet","reducteur","secu","mitigeur","filtre","purgeur","robinet"]],["Équipements",["pompe","reservoir","ballon","chaudiere","echangeur","vase","radiateur","equipement"]],["Instruments",["instrument","compteur","manometre","thermometre"]],["Divers",["jonction","regard","cadre"]]],
- unifilaire:[["Protection et coupure",["e_disj","e_diff","e_sect","e_fus","e_contact"]],["Sources et comptage",["e_compteur","e_pv","e_ond","e_transfo","e_terre"]],["Récepteurs et commande",["e_relay","e_prise_t","e_prise","e_lampe","e_inter","e_chauff","e_moteur","e_four","e_cuisson","e_lavelinge","e_sechelinge","e_lavevaisselle","e_frigo","e_congel","e_boiler","e_ventil","e_volet","e_sonnette","e_data","equipement","chaudiere"]],["Divers",["e_borne","e_boite","e_batt","jonction","cadre"]]],
- tableau:[["Modules",["module","e_disj","e_diff","e_relay","e_compteur"]],["Divers",["cadre","e_borne","jonction"]]],
- position:[["Installation",["e_prise","e_prise_t","e_lampe","e_inter","e_va","e_bp","e_boite","tableau"]],["Équipements",["e_four","e_cuisson","e_lavelinge","e_sechelinge","e_lavevaisselle","e_frigo","e_congel","e_boiler","e_ventil","e_volet","e_sonnette","e_data","equipement","chaudiere","radiateur","e_compteur"]],["Bâtiment",["cadre"]]]
-};
-const ALL_KINDS=Object.keys(SYM);
-const symR=s=>{const d=SYM[s.k];if(!d)return 20;if(s.k==="module")return Math.max(36,9*(+s.w||1));if(d.resize)return Math.max(+s.w||200,+s.h||120)/2;return d.r};
-const P={open:false,tool:"select",placing:null,sel:null,view:{x:-60,y:-60,k:1},drawing:null,hover:null,undo:[],redo:[],drag:null,ptrs:new Map(),pinch:null,doc:null,docId:null,isNew:false,comps:{},orig:{},allSyms:false,aiNote:"",palQ:""};
-
-const pidOf=d=>{d.pid??={};["symbols","lines","texts"].forEach(k=>d.pid[k]??=[]);return d.pid};
-const pidEmpty=p=>!p||!((p.symbols||[]).length||(p.lines||[]).length||(p.texts||[]).length);
-function rotPt([px,py],s){const a=(s.rot||0)*Math.PI/180,x=px*(s.flip?-1:1);return[Math.round(s.x+x*Math.cos(a)-py*Math.sin(a)),Math.round(s.y+x*Math.sin(a)+py*Math.cos(a))]}
-const portsOf=s=>(SYM[s.k]?.ports||[]).map(p=>rotPt(p,s));
-function endPts(l,pid){const pts=l.pts.map(p=>[...p]),f=id=>(pid.symbols||[]).find(s=>s.id===id);
-  if(l.a){const s=f(l.a.s),pp=s&&portsOf(s)[l.a.p];if(pp)pts[0]=pp}
-  if(l.b){const s=f(l.b.s),pp=s&&portsOf(s)[l.b.p];if(pp)pts[pts.length-1]=pp}return pts}
-function routePts(l,pid){const pts=endPts(l,pid),out=[pts[0]];for(let i=1;i<pts.length;i++){const a=out.at(-1),b=pts[i];if(a[0]!==b[0]&&a[1]!==b[1])out.push([b[0],a[1]]);out.push(b)}return out}
-function pidBBox(pid){let x1=1e9,y1=1e9,x2=-1e9,y2=-1e9;const add=(x,y,r=0)=>{x1=Math.min(x1,x-r);y1=Math.min(y1,y-r);x2=Math.max(x2,x+r);y2=Math.max(y2,y+r)};
-  (pid.symbols||[]).forEach(s=>{const d=SYM[s.k];if(d&&d.resize&&s.k==="cadre"){add(s.x-(+s.w||200)/2-4,s.y-(+s.h||120)/2-4);add(s.x+(+s.w||200)/2+4,s.y+(+s.h||120)/2+4);return}const r=symR(s);add(s.x,s.y,r+8);add(s.x,s.y+r+30);add(s.x+r+90,s.y)});
-  (pid.lines||[]).forEach(l=>routePts(l,pid).forEach(p=>add(p[0],p[1],8)));
-  (pid.texts||[]).forEach(t=>{add(t.x,t.y-(t.size||12),4);add(t.x+(t.txt||"").length*(t.size||12)*.6,t.y+4)});
-  return x1>x2?{x:0,y:0,w:400,h:260}:{x:x1,y:y1,w:x2-x1,h:y2-y1}}
-const lineColor=(l,o)=>{const st=LSTYLES[l.style];const c=st?.fixed||l.color||"ink";return c==="ink"?o.ink:c};
-const clip=(s,n)=>{s=String(s||"");return s.length>n?s.slice(0,n-1)+"…":s};
-
-/* Rendu SVG partagé : éditeur, vignettes, export */
-function symInfo(sy,C){const c=sy.cid&&C?C[sy.cid]:null;const o=c?{tag:c.repere||"",label:c.nom||"",car:c.caracteristiques||"",fn:c.fn||"",comp:c}:{tag:sy.tag||"",label:sy.label||"",car:sy.car||"",fn:sy.fn||""};if(sy.ref!==undefined){o.tag=sy.ref;o.car=""}if(sy.lbl!==undefined)o.label=sy.lbl;return o}
-function pidMarkup(pid,o){
-  const C=o.comps||S.data.composants||{},sel=o.live?P.sel:null,acc=o.accent||"#d9531a";
-  const cols=new Set((pid.lines||[]).filter(l=>l.arrow).map(l=>lineColor(l,o)));const mk=c=>"ah"+String(c).replace(/[^a-z0-9]/gi,"");
-  let s=`<defs>${[...cols].map(c=>`<marker id="${mk(c)}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="${c}"/></marker>`).join("")}</defs>`;
-  const syms=[...(pid.symbols||[])].sort((a,b)=>(a.k==="cadre"?0:1)-(b.k==="cadre"?0:1));
-  for(const sy of syms.filter(x=>x.k==="cadre"))s+=symMarkup(sy,pid,o,C,sel,acc);
-  for(const l of pid.lines||[]){const pts=routePts(l,pid),d="M"+pts.map(p=>p.join(" ")).join("L"),c=lineColor(l,o),st=LSTYLES[l.style]||LSTYLES.principal,on=sel&&sel.t==="l"&&sel.id===l.id;
-    s+=`<g data-l="${l.id}">${on?`<path d="${d}" fill="none" stroke="${acc}" stroke-opacity=".35" stroke-width="${st.w+8}" stroke-linejoin="round"/>`:""}<path d="${d}" fill="none" stroke="${c}" stroke-width="${st.w}" ${st.da?`stroke-dasharray="${st.da}"`:""} stroke-linejoin="round" stroke-linecap="${l.style==="rail"||l.style==="mur"?"square":"butt"}" ${l.arrow?`marker-end="url(#${mk(c)})"`:""}/>${o.live?`<path d="${d}" fill="none" stroke="transparent" stroke-width="14"/>`:""}</g>`;
-    if(l.label){let best=0,bi=1;for(let i=1;i<pts.length;i++){const len=Math.abs(pts[i][0]-pts[i-1][0])+Math.abs(pts[i][1]-pts[i-1][1]);if(len>best){best=len;bi=i}}
-      const a=pts[bi-1],b=pts[bi],vert=a[0]===b[0],mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2;
-      s+=`<text x="${vert?mx+7:mx}" y="${vert?my+3:my-7}" ${vert?"":'text-anchor="middle"'} font-size="9.5" fill="${l.style==="rail"?o.muted:c}" stroke="${o.bg}" stroke-width="3" paint-order="stroke">${esc(l.label)}</text>`}
-    if(on){endPts(l,pid).forEach((p,i)=>{s+=`<circle data-h="${i}" data-hl="${l.id}" cx="${p[0]}" cy="${p[1]}" r="5" fill="${o.bg}" stroke="${acc}" stroke-width="2" style="cursor:move"/>`})}}
-  for(const sy of syms.filter(x=>x.k!=="cadre"))s+=symMarkup(sy,pid,o,C,sel,acc);
-  for(const t of pid.texts||[]){const on=sel&&sel.t==="t"&&sel.id===t.id;
-    s+=`<text data-t="${t.id}" x="${t.x}" y="${t.y}" font-size="${t.size||12}" font-weight="${t.bold?700:400}" fill="${on?acc:o.ink}" style="${o.live?"cursor:move":""}">${esc(t.txt||"Texte")}</text>`}
-  return s;
-}
-function symMarkup(sy,pid,o,C,sel,acc){
-  const def=SYM[sy.k];if(!def)return"";const on=sel&&sel.t==="s"&&sel.id===sy.id,inf=symInfo(sy,C);let s=`<g data-s="${sy.id}" style="${o.live?"cursor:move":""}">`;
-  if(sy.k==="cadre"){const W=+sy.w||200,H=+sy.h||120,x0=sy.x-W/2,y0=sy.y-H/2;
-    s+=`<rect x="${x0}" y="${y0}" width="${W}" height="${H}" fill="none" stroke="${on?acc:o.ink}" stroke-width="${on?2.5:1.5}" ${on?'stroke-dasharray="6 3"':""}/>${o.live?`<rect x="${x0}" y="${y0}" width="${W}" height="${H}" fill="none" stroke="transparent" stroke-width="12"/>`:""}`;
-    if(inf.label||inf.tag)s+=`<text x="${x0+6}" y="${y0+14}" font-size="11" font-weight="600" fill="${o.ink}">${esc([inf.tag,inf.label].filter(Boolean).join(" "))}</text>`;
-    if(on)s+=`<rect data-rz="${sy.id}" x="${x0+W-6}" y="${y0+H-6}" width="12" height="12" fill="${o.bg}" stroke="${acc}" stroke-width="2" style="cursor:nwse-resize"/>`;
-    return s+"</g>"}
-  const r=symR(sy);
-  if(on)s+=`<rect x="${sy.x-r-10}" y="${sy.y-r-10}" width="${2*r+20}" height="${2*r+20}" rx="6" fill="${acc}" fill-opacity=".08" stroke="${acc}" stroke-dasharray="4 3"/>`;
-  s+=`<g transform="translate(${sy.x} ${sy.y}) rotate(${sy.rot||0}) scale(${sy.flip?-1:1} 1)" stroke="${o.ink}" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round">${def.d(o.ink,o.bg,sy)}</g>`;
-  if(sy.k==="module"){
-    if(inf.tag)s+=`<text transform="translate(${sy.x+3.5} ${sy.y-12}) rotate(-90)" text-anchor="middle" font-size="8.5" font-weight="700" fill="${o.ink}">${esc(inf.tag)}</text>`;
-    if(inf.car)s+=`<text x="${sy.x}" y="${sy.y+24}" text-anchor="middle" font-size="7" fill="${o.ink}">${esc(clip(inf.car,Math.max(4,3*(+sy.w||1))))}</text>`;
-    if(inf.label)s+=`<text x="${sy.x}" y="${sy.y+50}" text-anchor="middle" font-size="7.5" fill="${o.muted}">${esc(clip(inf.label,Math.max(6,4*(+sy.w||1))))}</text>`;
-    return s+"</g>"}
-  if(def.tagInside)s+=`<text x="${sy.x}" y="${sy.y+3.2}" text-anchor="middle" font-size="8.5" font-weight="700" fill="${o.ink}">${esc(clip(inf.fn||"",5))}</text>`;
-  if(def.inside&&inf.label)s+=`<text x="${sy.x}" y="${sy.y+3.5}" text-anchor="middle" font-size="9" fill="${o.ink}">${esc(clip(inf.label,14))}</text>`;
-  const pts=portsOf(sy),side=p=>p[1]>sy.y+4&&Math.abs(p[0]-sy.x)<6?"b":p[1]<sy.y-4&&Math.abs(p[0]-sy.x)<6?"t":p[0]>sy.x?"r":"l";
-  const used=new Set();(pid.lines||[]).forEach(l=>{[l.a,l.b].forEach(e=>{if(e&&e.s===sy.id&&pts[e.p])used.add(side(pts[e.p]))})});
-  const hw=Math.max(r,...pts.map(p=>Math.abs(p[0]-sy.x))),hv=Math.max(r,...pts.map(p=>Math.abs(p[1]-sy.y))),showLbl=inf.label&&!def.inside,two=inf.tag&&showLbl;
-  const vertical=pts.length>0&&pts.every(p=>Math.abs(p[0]-sy.x)<6);
-  const pos=sy.lp||(vertical?(!used.has("r")?"r":!used.has("l")?"l":"b"):(!used.has("b")?"b":!used.has("r")?"r":!used.has("l")?"l":"t"));
-  const lx=pos==="r"?sy.x+hw+6:pos==="l"?sy.x-hw-6:sy.x,anc=pos==="r"?"start":pos==="l"?"end":"middle";
-  const ly=pos==="b"?sy.y+r+12:pos==="t"?sy.y-hv-8-(two?11:0):sy.y+(two?-2:4);
-  if(inf.tag)s+=`<text x="${lx}" y="${ly}" text-anchor="${anc}" font-size="10" font-weight="700" fill="${o.ink}" stroke="${o.bg}" stroke-width="3" paint-order="stroke">${esc(inf.tag)}</text>`;
-  if(showLbl)s+=`<text x="${lx}" y="${ly+(inf.tag?11:0)}" text-anchor="${anc}" font-size="9" fill="${o.muted}" stroke="${o.bg}" stroke-width="3" paint-order="stroke">${esc(clip(inf.label,30))}</text>`;
-  if(inf.car&&vertical)s+=`<text x="${lx}" y="${ly+(inf.tag?11:0)+(showLbl?10:0)}" text-anchor="${anc}" font-size="8.5" fill="${o.muted}" stroke="${o.bg}" stroke-width="3" paint-order="stroke">${esc(clip(inf.car,30))}</text>`;
-  if(o.live&&(P.tool==="line"||P.drawing))pts.forEach(p=>{s+=`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${acc}" fill-opacity=".85" stroke="none" pointer-events="none"/>`});
-  return s+`</g>`;
-}
-function pidColors(){const cs=getComputedStyle(document.documentElement),g=v=>cs.getPropertyValue(v).trim();return{ink:g("--ink"),bg:g("--surface"),muted:g("--muted"),accent:g("--accent"),line:g("--line")}}
-function pidThumb(pid,cls="pid-thumb",style=""){const bb=pidBBox(pid),m=16;return `<svg class="${cls}" ${style?`style="${style}"`:""} viewBox="${bb.x-m} ${bb.y-m} ${bb.w+2*m} ${bb.h+2*m}" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif" role="img" aria-label="Schéma">${pidMarkup(pid,pidColors())}</svg>`}
-function pidStandalone(pid,comps,forPdf){const bb=pidBBox(pid),m=24,vb=[bb.x-m,bb.y-m,bb.w+2*m,bb.h+2*m];
-  return{w:vb[2],h:vb[3],svg:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb.join(" ")}" width="${vb[2]}" height="${vb[3]}" font-family="${forPdf?"helvetica":"Helvetica, Arial, sans-serif"}"><rect x="${vb[0]}" y="${vb[1]}" width="${vb[2]}" height="${vb[3]}" fill="#ffffff"/>${pidMarkup(pid,{ink:"#15202b",bg:"#ffffff",muted:"#5a6775",accent:"#d9531a",comps})}</svg>`}}
-async function pidPng(pid,scale=2.5,comps){const{svg,w,h}=pidStandalone(pid,comps);const img=new Image();img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);await img.decode();
-  const sc=Math.min(scale,4800/Math.max(w,h)),c=document.createElement("canvas");c.width=Math.round(w*sc);c.height=Math.round(h*sc);const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);
-  return{data:c.toDataURL("image/png"),w,h,canvas:c}}
-const schemaComps=sc=>[...new Set((sc.pid?.symbols||[]).map(s=>s.cid).filter(Boolean))].map(id=>S.data.composants[id]).filter(Boolean).sort((a,b)=>repSort(a.repere,b.repere));
-
-/* ====================== Éditeur de schéma ====================== */
-function palIcon(k){const d=SYM[k];const s={k,x:0,y:0,w:k==="module"?1:60,h:40};const vb=k==="cadre"?"-40 -28 80 56":k==="module"?"-34 -42 68 84":"-34 -26 68 52";return `<svg viewBox="${vb}" aria-hidden="true"><g stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round">${d.d("currentColor","var(--surface)",s)}</g></svg>`}
-function palHtml(){
-  const type=P.doc.type||"pid";const groups=P.allSyms?[["Tous les symboles",ALL_KINDS]]:PAL[type]||PAL.pid;
-  const q=P.palQ.toLowerCase(),inSchema=new Set(pid().symbols.map(s=>s.cid));
-  const comps=Object.values(P.comps).filter(c=>!q||[c.repere,c.nom,c.localisation].join(" ").toLowerCase().includes(q)).sort((a,b)=>repSort(a.repere,b.repere)).slice(0,40);
-  return `<div><h4>Composants existants</h4><input id="palq" type="search" placeholder="Filtrer…" value="${esc(P.palQ)}" style="min-height:32px;padding:5px 8px;font-size:.84rem">
-    <div class="pid-comps">${comps.map(c=>`<button data-pa="placeComp" data-v="${esc(c.id)}" title="${esc(c.nom||"")}" class="${P.placing?.cid===c.id?"on":""}"><span class="tag">${esc(c.repere||"—")}</span> ${esc(clip(c.nom,22))}${inSchema.has(c.id)?' <em>✓</em>':""}</button>`).join("")||`<p class="note">Aucun composant.</p>`}</div></div>
-   ${groups.map(([g,ks])=>`<div><h4>${esc(g)}</h4><div class="g">${ks.map(k=>`<button data-pa="place" data-v="${k}" title="${esc(SYM[k].n)}${SYM[k].c?" ("+SYM[k].c+")":""}" class="${P.placing&&!P.placing.cid&&P.placing.k===k?"on":""}">${palIcon(k)}<span>${esc(SYM[k].n)}</span></button>`).join("")}</div></div>`).join("")}
-   <button class="btn small" data-pa="allSyms">${P.allSyms?"Symboles du type de schéma":"Afficher tous les symboles"}</button>`;
-}
-function openSchema(id,opts={}){
-  const src=id?S.data.schemas[id]:null;if(id&&!src)return;
-  P.doc=clone(opts.draft||src||{titre:"",type:"pid",reseauId:"",pid:{}});pidOf(P.doc);
-  P.docId=id||uid();P.isNew=!id;P.comps=clone(S.data.composants||{});Object.assign(P.comps,clone(opts.extraComps||{}));
-  P.orig={};Object.entries(S.data.composants||{}).forEach(([k,v])=>P.orig[k]=JSON.stringify(v));
-  Object.assign(P,{open:true,tool:"select",placing:null,sel:null,drawing:null,undo:[],redo:[],drag:null,aiNote:opts.aiNote||"",palQ:"",allSyms:false,dirty:!!opts.draft});P.ptrs.clear();
-  $("#pidRoot").innerHTML=`<div class="pid-wrap" role="dialog" aria-label="Éditeur de schéma">
-   <div class="pid-top"><span class="ttl" id="pidTtl"></span>
-    <button class="btn small" data-pa="tool" data-v="select" title="Sélectionner et déplacer (V)">Sélection</button>
-    <button class="btn small" data-pa="tool" data-v="line" title="Dessiner une liaison (L)" id="pidLineBtn">Liaison</button>
-    <button class="btn small" data-pa="tool" data-v="text" title="Ajouter un texte (T)">Texte</button><span class="sep"></span>
-    <button class="btn small" data-pa="undo" title="Annuler (Ctrl+Z)">↶<span class="lbl"> Annuler</span></button>
-    <button class="btn small" data-pa="redo" title="Rétablir (Ctrl+Y)">↷</button><span class="sep"></span>
-    <button class="btn small" data-pa="zoomOut" aria-label="Dézoomer">−</button><button class="btn small" data-pa="zoomIn" aria-label="Zoomer">+</button><button class="btn small" data-pa="fit">Ajuster</button><span class="sep"></span>
-    <button class="btn small" data-pa="rgie" id="pidRgie" hidden title="Contrôle RGIE en direct">RGIE</button>
-    ${S.sample?`<button class="btn small" data-pa="ai" title="Modifier ou compléter le schéma avec l'IA">IA</button>`:""}
-    ${S.downloads?`<button class="btn small" data-pa="pdf">PDF</button><button class="btn small" data-pa="png">PNG</button><button class="btn small" data-pa="svg">SVG</button>`:""}
-    <button class="btn small primary" data-pa="save">Enregistrer</button><button class="btn small" data-pa="close">Fermer</button></div>
-   <div class="pid-body"><aside class="pid-pal" id="pidPal" aria-label="Symboles"></aside>
-    <div class="pid-stage" id="pidStage"><svg id="pidSvg" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif"></svg><div class="pid-hint" id="pidHint"></div></div>
-    <aside class="pid-props" id="pidProps"></aside></div></div>`;
-  document.body.style.overflow="hidden";
-  const svg=$("#pidSvg");
-  svg.addEventListener("pointerdown",pidDown);svg.addEventListener("pointermove",pidMove);svg.addEventListener("pointerup",pidUp);svg.addEventListener("pointercancel",pidUp);
-  svg.addEventListener("dblclick",()=>{if(P.drawing)finishLine()});
-  svg.addEventListener("wheel",e=>{e.preventDefault();zoomAt(e.clientX,e.clientY,Math.exp(-e.deltaY*.0015))},{passive:false});
-  const root=$("#pidRoot");root.onclick=pidClick;root.oninput=pidProp;root.onchange=pidProp;root.onfocusin=e=>{if(e.target.dataset.pp||e.target.dataset.pcf||e.target.dataset.pd||e.target.dataset.pel||e.target.dataset.pcab)pushUndo()};
-  requestAnimationFrame(()=>{pidEmpty(P.doc.pid)?(P.view={x:-80,y:-80,k:1}):fitView();pidAll()});
-}
-async function closePid(force){
-  if(P.drawing)finishLine();
-  if(!force&&P.dirty&&!(await confirmBox("Fermer sans enregistrer les modifications du schéma ?","Fermer sans enregistrer")))return;
-  P.open=false;$("#pidRoot").innerHTML="";document.body.style.overflow="";rerenderKeepScroll()}
-window.addEventListener("resize",()=>{if(P.open)pidDraw()});
-const pid=()=>P.doc.pid;
-function pidAll(){pidDraw();pidPropsRender();pidToolbar();$("#pidPal").innerHTML=palHtml()}
-function pidToolbar(){const t=SCHEMA_TYPES[P.doc.type]||SCHEMA_TYPES.pid;
-  $("#pidTtl").textContent=`${t.court} — ${P.doc.titre||"Sans titre"}${P.dirty?" •":""}`;$("#pidLineBtn").textContent=t.lien;
-  document.querySelectorAll('#pidRoot [data-pa="tool"]').forEach(b=>b.classList.toggle("on",!P.placing&&b.dataset.v===P.tool));
-  document.querySelectorAll('#pidRoot [data-pa="place"]').forEach(b=>b.classList.toggle("on",!!P.placing&&!P.placing.cid&&b.dataset.v===P.placing.k));
-  const h=$("#pidHint");if(!h)return;const m=P.placing?`Cliquez sur le plan pour poser : ${P.placing.cid?(P.comps[P.placing.cid]?.repere+" "+(P.comps[P.placing.cid]?.nom||"")):SYM[P.placing.k].n}. Échap pour annuler.`:P.tool==="line"?(P.drawing?"Cliquez pour ajouter des coudes. Cliquez sur un point orange pour raccorder ; double-clic ou Entrée pour terminer.":"Cliquez sur un point orange ou sur le plan pour commencer la liaison."):P.tool==="text"?"Cliquez où placer le texte.":"Glissez pour déplacer. Fond : glisser pour se déplacer, molette ou pincement pour zoomer. R : pivoter, Suppr : retirer du schéma.";
-  h.innerHTML=`<span>${esc(m)}</span>`}
-function pidDraw(){
-  const svg=$("#pidSvg");if(!svg)return;const W=svg.clientWidth||800,H=svg.clientHeight||600,v=P.view,c=pidColors();
-  const vw=W/v.k,vh=H/v.k;svg.setAttribute("viewBox",`${v.x} ${v.y} ${vw} ${vh}`);
-  let pre="";
-  if(P.drawing){const pts=[...P.drawing.pts];if(P.hover){const hp=P.hover.port||ortho(pts.at(-1),P.hover.pt);pts.push(hp)}const o=[pts[0]];for(let i=1;i<pts.length;i++){const a=o.at(-1),b=pts[i];if(a[0]!==b[0]&&a[1]!==b[1])o.push([b[0],a[1]]);o.push(b)}
-    pre=`<path d="M${o.map(p=>p.join(" ")).join("L")}" fill="none" stroke="${c.accent}" stroke-width="2.5" stroke-dasharray="6 4" pointer-events="none"/>`}
-  if(P.hover&&P.hover.port&&P.tool==="line")pre+=`<circle cx="${P.hover.port[0]}" cy="${P.hover.port[1]}" r="8" fill="none" stroke="${c.accent}" stroke-width="2" pointer-events="none"/>`;
-  P.issues=schemaRgieCheck();let hl="";
-  if(P.issues){const byS={};P.issues.forEach(i=>{if(i.sid&&(i.lvl==="bad"||i.lvl==="warn")&&(!byS[i.sid]||i.lvl==="bad"))byS[i.sid]=i.lvl});
-    for(const [sid,l] of Object.entries(byS)){const so=pid().symbols.find(x=>x.id===sid);if(!so)continue;const r=symR(so)+12;hl+=`<circle cx="${so.x}" cy="${so.y}" r="${r}" fill="none" stroke="${l==="bad"?"#d33a2c":"#d89b00"}" stroke-width="2.5" stroke-dasharray="5 3" pointer-events="none"/>`}
-    const nb=P.issues.filter(i=>i.lvl==="bad").length,nw=P.issues.filter(i=>i.lvl==="warn").length,b=$("#pidRgie");if(b){b.hidden=false;b.textContent=nb||nw?`RGIE · ${nb} écart${nb>1?"s":""}${nw?` · ${nw} ⚠`:""}`:"RGIE ✓";b.style.borderColor=nb?"var(--bad)":nw?"var(--warn)":"var(--ok)";b.style.color=nb?"var(--bad)":nw?"var(--warn)":"var(--ok)"}
-    const box=$("#pidIssues");if(box)box.innerHTML=issuesHtml(P.issues);const sb=$("#pidSelIssues");if(sb&&P.sel)sb.innerHTML=issuesHtml(P.issues.filter(i=>i.sid===P.sel.id),true)}
-  else{const b=$("#pidRgie");if(b)b.hidden=true}
-  svg.innerHTML=`<defs><pattern id="pg1" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0H0V10" fill="none" stroke="${c.line}" stroke-width=".5"/></pattern><pattern id="pg5" width="50" height="50" patternUnits="userSpaceOnUse"><rect width="50" height="50" fill="url(#pg1)"/><path d="M50 0H0V50" fill="none" stroke="${c.line}" stroke-width="1"/></pattern></defs>
-   <rect x="${v.x}" y="${v.y}" width="${vw}" height="${vh}" fill="url(#pg5)"/>${pidMarkup(pid(),{...c,live:true,comps:P.comps})}${hl}${pre}`;
-}
-function selObj(){const s=P.sel,p=pid();if(!s)return null;return(s.t==="s"?p.symbols:s.t==="l"?p.lines:p.texts).find(o=>o.id===s.id)||null}
-const fldP=(l,k,v,ph,attr="pp")=>`<label class="f" for="pp_${attr}_${k}"><span>${esc(l)}</span><input id="pp_${attr}_${k}" data-${attr}="${k}" value="${esc(v)}" placeholder="${esc(ph||"")}"></label>`;
-function compOptions(sel){return Object.values(P.comps).sort((a,b)=>repSort(a.repere,b.repere)).map(c=>`<option value="${esc(c.id)}" ${c.id===sel?"selected":""}>${esc((c.repere||"—")+" · "+clip(c.nom,34))}</option>`).join("")}
-function pidPropsRender(){
-  const el=$("#pidProps");if(!el)return;const o=selObj(),s=P.sel,d=P.doc,t=SCHEMA_TYPES[d.type]||SCHEMA_TYPES.pid;
-  if(!o){const p=pid(),nC=new Set(p.symbols.map(x=>x.cid).filter(Boolean)).size;
-    el.innerHTML=`<h3>Schéma</h3>
-    ${fldP("Titre","titre",d.titre,"ex. Unifilaire tableau principal","pd")}
-    <label class="f" for="pp_pd_type"><span>Type de schéma</span><select id="pp_pd_type" data-pd="type">${Object.entries(SCHEMA_TYPES).map(([k,v])=>`<option value="${k}" ${k===d.type?"selected":""}>${esc(v.n)}</option>`).join("")}</select></label>
-    <label class="f" for="pp_pd_res"><span>Réseau</span><select id="pp_pd_res" data-pd="reseauId"><option value="">—</option>${list("reseaux").sort((a,b)=>(a.nom||"").localeCompare(b.nom||"")).map(r=>`<option value="${esc(r.id)}" ${r.id===d.reseauId?"selected":""}>${esc(r.nom)}</option>`).join("")}</select></label>
-    <p class="note">Normes : ${esc(t.norme)}.</p>
-    <p class="note">${p.symbols.length} symbole(s), ${nC} composant(s), ${p.lines.length} liaison(s).</p>
-    ${d.rgie?`<div class="banner">Document généré depuis le dossier RGIE. ${d.rgie.kind==="unifilaire"?"Une nouvelle génération remplacera ce schéma : modifiez plutôt le dossier RGIE.":"À la prochaine génération, les positions des points et des pièces sont conservées ; les repères sont mis à jour."}</div>`:""}
-    ${P.aiNote?`<div class="banner"><b>Remarques de l'IA</b><br>${esc(P.aiNote)}</div>`:""}
-    ${d.type==="unifilaire"?fldP("Résistance de la prise de terre (Ω)","terreR",d.terreR??"",S.rgie?.general?.terreR?`dossier RGIE : ${S.rgie.general.terreR}`:"ex. 25","pd"):""}
-    ${d.type==="unifilaire"||d.type==="position"?`<div class="section"><h3>Contrôle RGIE en direct</h3><div id="pidIssues">${issuesHtml(P.issues||[])}</div><p class="note">${d.type==="unifilaire"?"La topologie est reconstituée à partir des liaisons : alimentation par le haut (port amont), différentiels, protections, points. Renseignez les paramètres électriques des symboles et la section des conducteurs.":"Vérifie que chaque point porte un repère présent sur un schéma unifilaire."} Contrôles indicatifs, Livre 1.</p></div>`:""}
-    <ul><li>Un symbole posé depuis la bibliothèque crée un composant avec un repère IEC 81346-2.</li><li>Un composant existant (liste à gauche) peut figurer dans plusieurs schémas : ses données restent communes.</li><li>Retirer un symbole ne supprime pas le composant.</li></ul>`;return}
-  const del=`<button class="btn small danger" data-pa="del">Retirer du schéma</button>`;
-  if(s.t==="s"){const def=SYM[o.k],c=o.cid?P.comps[o.cid]:null;
-    const elecUI=elecFields(o);
-    const used=c?list("schemas").filter(x=>x.id!==P.docId&&(x.pid?.symbols||[]).some(y=>y.cid===c.id)):[];
-    let h=`<h3>${esc(def.n)}</h3>${P.issues?`<div id="pidSelIssues">${issuesHtml(P.issues.filter(i=>i.sid===o.id),true)}</div>`:""}${elecUI}`;
-    if(!def.nc){h+=`<label class="f" for="pp_cid"><span>Composant</span><select id="pp_cid" data-pc="cid">${o.cid?"":`<option value="" selected>— Aucun —</option>`}${compOptions(o.cid)}<option value="__new">＋ Nouveau composant</option></select></label>`;
-      if(c){h+=fldP("Repère (IEC 81346-2)","repere",c.repere,"ex. -QM1","pcf")+fldP("Désignation","nom",c.nom,"","pcf");
-        h+=`<label class="f" for="pp_pcf_code"><span>Classe IEC 81346-2</span><select id="pp_pcf_code" data-pcf="code"><option value="">—</option>${Object.entries(CODES).map(([k,v])=>`<option value="${k}" ${k===c.code?"selected":""}>${k} · ${esc(v)}</option>`).join("")}</select></label>`;
-        if(c.cat==="Instrument"||def.tagInside)h+=fldP("Fonction (IEC 62424)","fn",c.fn,"ex. TI, PIC, TIC","pcf");
-        h+=fldP("Localisation","localisation",c.localisation,"ex. cave","pcf")+fldP("Caractéristiques","caracteristiques",c.caracteristiques,o.k.startsWith("e_")||o.k==="module"?"ex. C16 A, 30 mA type A":"ex. DN20, laiton","pcf");
-        h+=`<p class="note">${used.length?`Aussi présent dans : ${used.map(x=>esc(x.titre||"sans titre")).join(", ")}. Les modifications s'y appliquent.`:"Présent uniquement dans ce schéma."}</p>`}}
-    else if(o.k==="cadre")h+=fldP("Libellé","label",o.label,"ex. Cuisine, Tableau principal");
-    if(o.ref!==undefined)h+=fldP("Repère RGIE","ref",o.ref,"ex. B3")+fldP("Libellé affiché","lbl",o.lbl,"");
-    if(o.k==="module")h+=fldP("Largeur (modules de 18 mm)","w",o.w||1,"1");
-    if(o.k==="cadre")h+=`<div class="row">${fldP("Largeur","w",o.w||200,"")}${fldP("Hauteur","h",o.h||120,"")}</div>`;
-    h+=`<div class="row">${def.resize?"":`<button class="btn small" data-pa="rot" data-v="-90" aria-label="Pivoter à gauche">↺ 90°</button><button class="btn small" data-pa="rot" data-v="90" aria-label="Pivoter à droite">↻ 90°</button><button class="btn small" data-pa="flip">Miroir</button>`}</div>
-      <div class="row"><button class="btn small" data-pa="dup">Dupliquer</button>${del}</div>`;
-    el.innerHTML=h}
-  else if(s.t==="l"){el.innerHTML=`<h3>Liaison</h3>
-    <label class="f" for="pp_color"><span>Fluide / couleur</span><select id="pp_color" data-pp="color">${Object.entries(PID_COLORS).map(([n,c])=>`<option value="${c}" ${c===(o.color||"ink")?"selected":""}>${esc(n)}</option>`).join("")}</select></label>
-    <label class="f" for="pp_style"><span>Style de trait</span><select id="pp_style" data-pp="style">${Object.entries(LSTYLES).map(([k,v])=>`<option value="${k}" ${k===(o.style||"principal")?"selected":""}>${esc(v.n)}</option>`).join("")}</select></label>
-    ${fldP("Annotation","label",o.label,"ex. DN20 cuivre, 3G2,5 mm²")}
-    ${P.doc.type==="unifilaire"?`<div class="section"><h3>Canalisation (RGIE)</h3><div class="row" style="flex-wrap:nowrap">${selP("Câble","type",o.cable?.type,RG_CABLES,"pcab")}${selP("Cond.","cond",o.cable?.cond,RG_COND,"pcab")}</div><div class="row" style="flex-wrap:nowrap">${selP("Section mm²","section",o.cable?.section,RG_SECT,"pcab")}${selP("Pose","pose",o.cable?.pose,RG_POSE,"pcab")}</div></div>`:""}
-    <label class="f check" for="pp_arrow"><input type="checkbox" id="pp_arrow" data-pp="arrow" ${o.arrow?"checked":""}> Flèche de sens</label>
-    <div class="row"><button class="btn small" data-pa="reverse">Inverser le sens</button>${del}</div>
-    <p class="note">Glissez les poignées pour raccorder ou détacher une extrémité, ou le tracé pour le déplacer.</p>`}
-  else{el.innerHTML=`<h3>Texte</h3>${fldP("Texte","txt",o.txt,"")}
-    <label class="f" for="pp_size"><span>Taille</span><select id="pp_size" data-pp="size">${[9,10,12,14,18,24].map(n=>`<option ${n===(o.size||12)?"selected":""}>${n}</option>`).join("")}</select></label>
-    <label class="f check" for="pp_bold"><input type="checkbox" id="pp_bold" data-pp="bold" ${o.bold?"checked":""}> Gras</label>${del}`}
-}
-function pushUndo(){P.undo.push(JSON.stringify({pid:pid(),comps:P.comps}));if(P.undo.length>60)P.undo.shift();P.redo=[];if(!P.dirty){P.dirty=true;pidToolbar()}}
-function restore(from,to){if(!from.length)return;to.push(JSON.stringify({pid:pid(),comps:P.comps}));const st=JSON.parse(from.pop());P.doc.pid=st.pid;P.comps=st.comps;if(!selObj())P.sel=null;pidAll()}
-function toWorld(e){const r=$("#pidSvg").getBoundingClientRect();return{x:P.view.x+(e.clientX-r.left)/P.view.k,y:P.view.y+(e.clientY-r.top)/P.view.k}}
-function zoomAt(cx,cy,f){const r=$("#pidSvg").getBoundingClientRect(),w={x:P.view.x+(cx-r.left)/P.view.k,y:P.view.y+(cy-r.top)/P.view.k};const k=Math.min(4,Math.max(.15,P.view.k*f));P.view={x:w.x-(cx-r.left)/k,y:w.y-(cy-r.top)/k,k};pidDraw()}
-function fitView(){const svg=$("#pidSvg"),W=svg.clientWidth||800,H=svg.clientHeight||600,bb=pidBBox(pid()),m=60;const k=Math.min(2,Math.max(.15,Math.min(W/(bb.w+2*m),H/(bb.h+2*m))));P.view={k,x:bb.x+bb.w/2-W/k/2,y:bb.y+bb.h/2-H/k/2}}
-function nearestPort(w,max=14){let best=null,bd=max/P.view.k*1.2;for(const s of pid().symbols)portsOf(s).forEach((p,i)=>{const d=Math.hypot(p[0]-w.x,p[1]-w.y);if(d<bd){bd=d;best={s:s.id,p:i,pos:p}}});return best}
-const ortho=(a,b)=>Math.abs(b[0]-a[0])>=Math.abs(b[1]-a[1])?[b[0],a[1]]:[a[0],b[1]];
-function nextRep(code,extra){const used=new Set(Object.values(P.comps).map(c=>c.repere));if(extra)Object.values(extra).forEach(c=>used.add(c.repere));const cc=code||"A";for(let n=1;n<999;n++){const t=`-${cc}${n}`;if(!used.has(t))return t}return "-"+cc}
-function newComp(k,extra={}){const d=SYM[k]||SYM.equipement,id=uid();P.comps[id]={id,repere:nextRep(d.c),nom:d.n,k,code:d.c||"",cat:d.cat||"Équipement",fn:d.tagInside?"TI":"",localisation:"",caracteristiques:"",reseaux:P.doc.reseauId?[P.doc.reseauId]:[],createdAt:new Date().toISOString(),...extra};return id}
-function addSymbol(pl,w){pushUndo();const k=pl.k,d=SYM[k];const s={id:uid(),k,x:snapv(w.x),y:snapv(w.y),rot:0};
-  if(d.resize)Object.assign(s,k==="module"?{w:1}:{w:200,h:120,label:""});
-  if(!d.nc)s.cid=pl.cid||newComp(k);
-  pid().symbols.push(s);P.sel={t:"s",id:s.id};P.placing=null;pidAll()}
-function addText(w){pushUndo();const t={id:uid(),x:snapv(w.x),y:snapv(w.y),txt:"Texte",size:12};pid().texts.push(t);P.sel={t:"t",id:t.id};P.tool="select";pidAll();setTimeout(()=>{const i=$("#pp_pp_txt");i&&(i.focus(),i.select())},30)}
-function lineClick(w){
-  const port=nearestPort(w);
-  if(!P.drawing){P.drawing={pts:[port?port.pos:[snapv(w.x),snapv(w.y)]],a:port?{s:port.s,p:port.p}:null};pidDraw();pidToolbar();return}
-  const last=P.drawing.pts.at(-1);
-  if(port){if(port.pos[0]===last[0]&&port.pos[1]===last[1]&&P.drawing.pts.length===1)return;P.drawing.pts.push(port.pos);P.drawing.b={s:port.s,p:port.p};finishLine();return}
-  const p=ortho(last,[snapv(w.x),snapv(w.y)]);if(p[0]===last[0]&&p[1]===last[1]){finishLine();return}
-  P.drawing.pts.push(p);pidDraw();
-}
-function defaultColor(){const t=P.doc.type;if(t!=="pid")return "ink";const r=S.data.reseaux[P.doc.reseauId];return RESEAU_TYPES[r?.type]||"#1e4a72"}
-function finishLine(){const d=P.drawing;P.drawing=null;
-  if(d&&d.pts.length>=2){pushUndo();const st=(SCHEMA_TYPES[P.doc.type]||SCHEMA_TYPES.pid).style;const l={id:uid(),pts:d.pts,a:d.a||null,b:d.b||null,color:defaultColor(),style:P.doc.type==="tableau"||P.doc.type==="position"?"cable":st,arrow:false,label:""};pid().lines.push(l);P.sel={t:"l",id:l.id}}
-  pidAll()}
-function delSel(){const s=P.sel;if(!s)return;pushUndo();const p=pid();
-  if(s.t==="s"){p.lines.forEach(l=>{const ep=endPts(l,p);if(l.a?.s===s.id){l.pts[0]=ep[0];l.a=null}if(l.b?.s===s.id){l.pts[l.pts.length-1]=ep.at(-1);l.b=null}});p.symbols=p.symbols.filter(o=>o.id!==s.id)}
-  else if(s.t==="l")p.lines=p.lines.filter(o=>o.id!==s.id);else p.texts=p.texts.filter(o=>o.id!==s.id);
-  P.sel=null;pidAll()}
-function pidDown(e){
-  const svg=$("#pidSvg");svg.setPointerCapture(e.pointerId);P.ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
-  if(P.ptrs.size===2){const [a,b]=[...P.ptrs.values()];P.pinch={d:Math.hypot(a.x-b.x,a.y-b.y),k:P.view.k};P.drag=null;return}
-  const w=toWorld(e),t=e.target;
-  if(P.placing){addSymbol(P.placing,w);return}
-  if(P.tool==="line"){lineClick(w);return}
-  if(P.tool==="text"){addText(w);return}
-  const rz=t.closest("[data-rz]");if(rz){const o=pid().symbols.find(x=>x.id===rz.dataset.rz);P.drag={type:"resize",o,moved:false};return}
-  const h=t.closest("[data-h]");if(h){const l=pid().lines.find(x=>x.id===h.dataset.hl);P.drag={type:"handle",l,i:+h.dataset.h,moved:false};return}
-  const g=t.closest("[data-s],[data-t],[data-l]");
-  if(g){const p=pid();
-    if(g.dataset.s){const s=p.symbols.find(x=>x.id===g.dataset.s);P.sel={t:"s",id:s.id};P.drag={type:"obj",o:s,dx:w.x-s.x,dy:w.y-s.y,moved:false}}
-    else if(g.dataset.t){const o=p.texts.find(x=>x.id===g.dataset.t);P.sel={t:"t",id:o.id};P.drag={type:"obj",o,dx:w.x-o.x,dy:w.y-o.y,moved:false}}
-    else{const l=p.lines.find(x=>x.id===g.dataset.l);P.sel={t:"l",id:l.id};P.drag={type:"line",l,sx:w.x,sy:w.y,orig:endPts(l,p),moved:false}}
-    pidDraw();pidPropsRender();return}
-  P.drag={type:"pan",cx:e.clientX,cy:e.clientY,vx:P.view.x,vy:P.view.y,moved:false};
-}
-function pidMove(e){
-  if(P.ptrs.has(e.pointerId))P.ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
-  if(P.pinch&&P.ptrs.size===2){const [a,b]=[...P.ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y);zoomAt((a.x+b.x)/2,(a.y+b.y)/2,(P.pinch.k*d/P.pinch.d)/P.view.k);return}
-  const w=toWorld(e);
-  if(P.tool==="line"&&!P.drag){const port=nearestPort(w);P.hover={pt:[snapv(w.x),snapv(w.y)],port:port?port.pos:null};pidDraw();return}
-  const d=P.drag;if(!d)return;
-  if(d.type==="pan"){const dx=e.clientX-d.cx,dy=e.clientY-d.cy;if(!d.moved&&Math.hypot(dx,dy)<4)return;d.moved=true;P.view.x=d.vx-dx/P.view.k;P.view.y=d.vy-dy/P.view.k;pidDraw();return}
-  if(!d.moved){pushUndo();d.moved=true}
-  if(d.type==="obj"){d.o.x=snapv(w.x-d.dx);d.o.y=snapv(w.y-d.dy)}
-  else if(d.type==="resize"){const o=d.o;const x0=o.x-(+o.w||200)/2,y0=o.y-(+o.h||120)/2;const W=Math.max(40,snapv(w.x-x0)),H=Math.max(30,snapv(w.y-y0));o.w=W;o.h=H;o.x=x0+W/2;o.y=y0+H/2}
-  else if(d.type==="line"){const dx=snapv(w.x-d.sx),dy=snapv(w.y-d.sy);d.l.pts=d.orig.map(p=>[p[0]+dx,p[1]+dy]);d.l.a=null;d.l.b=null}
-  else if(d.type==="handle"){const last=d.l.pts.length-1,isEnd=d.i===0||d.i===last,port=isEnd?nearestPort(w):null;const pos=port?port.pos:[snapv(w.x),snapv(w.y)];d.l.pts[d.i]=pos;const ref=port?{s:port.s,p:port.p}:null;if(d.i===0)d.l.a=ref;else if(d.i===last)d.l.b=ref}
-  pidDraw();
-}
-function pidUp(e){P.ptrs.delete(e.pointerId);if(P.ptrs.size<2)P.pinch=null;const d=P.drag;P.drag=null;if(d&&d.type==="pan"&&!d.moved&&P.sel){P.sel=null;pidAll()}else if(d&&d.moved&&d.type==="resize")pidPropsRender()}
-async function pidClick(e){
-  const b=e.target.closest("[data-pa]");if(!b)return;const a=b.dataset.pa,v=b.dataset.v,o=selObj();
-  switch(a){
-    case "tool":if(P.drawing)finishLine();P.tool=v;P.placing=null;P.hover=null;pidAll();break;
-    case "place":if(P.drawing)finishLine();P.placing=(P.placing&&!P.placing.cid&&P.placing.k===v)?null:{k:v};P.tool="select";pidToolbar();$("#pidPal").innerHTML=palHtml();break;
-    case "placeComp":{if(P.drawing)finishLine();const c=P.comps[v];if(!c)break;let k=SYM[c.k]?c.k:"equipement";if(P.doc.type==="tableau"&&!["module","e_compteur"].includes(k))k="module";P.placing={k,cid:v};P.tool="select";pidToolbar();$("#pidPal").innerHTML=palHtml();break}
-    case "allSyms":P.allSyms=!P.allSyms;$("#pidPal").innerHTML=palHtml();break;
-    case "undo":restore(P.undo,P.redo);break;
-    case "redo":restore(P.redo,P.undo);break;
-    case "zoomIn":case "zoomOut":{const r=$("#pidSvg").getBoundingClientRect();zoomAt(r.left+r.width/2,r.top+r.height/2,a==="zoomIn"?1.25:.8);break}
-    case "fit":fitView();pidDraw();break;
-    case "rot":if(o){pushUndo();o.rot=((o.rot||0)+(+v)+360)%360;pidDraw()}break;
-    case "flip":if(o){pushUndo();o.flip=!o.flip;pidDraw()}break;
-    case "dup":if(o){pushUndo();const c={...clone(o),id:uid(),x:o.x+40,y:o.y+40};if(o.cid){const src=P.comps[o.cid];c.cid=newComp(o.k,{nom:src?.nom||SYM[o.k].n,code:src?.code||SYM[o.k].c,repere:nextRep(src?.code||SYM[o.k].c),caracteristiques:src?.caracteristiques||""})}pid().symbols.push(c);P.sel={t:"s",id:c.id};pidAll()}break;
-    case "reverse":if(o){pushUndo();o.pts=endPts(o,pid()).reverse();[o.a,o.b]=[o.b,o.a];pidDraw()}break;
-    case "del":delSel();break;
-    case "ai":openAi({mode:"edit"});break;
-    case "rgie":P.sel=null;pidAll();setTimeout(()=>$("#pidIssues")?.scrollIntoView({block:"start"}),20);break;
-    case "selIssue":if(v&&pid().symbols.some(x=>x.id===v)){P.sel={t:"s",id:v};pidAll()}break;
-    case "save":await pidSave();break;
-    case "close":await closePid();break;
-    case "pdf":await pdfSchema({...P.doc,id:P.docId},P.comps);break;
-    case "png":try{const r=await pidPng(pid(),2.5,P.comps);const blob=await new Promise(res=>r.canvas.toBlob(res,"image/png"));await S.downloads.save({filename:`${fileSafe(P.doc.titre||"schema")}.png`,data:blob})}catch(err){if(err?.code!=="declined")toast("Export PNG impossible.")}break;
-    case "svg":try{await S.downloads.save({filename:`${fileSafe(P.doc.titre||"schema")}.svg`,data:pidStandalone(pid(),P.comps).svg})}catch(err){if(err?.code!=="declined")toast("Export SVG impossible.")}break;
-  }
-}
-function pidProp(e){const el=e.target;
-  if(el.dataset.pel){const o=selObj();if(!o)return;const key=el.dataset.pel,val=el.type==="checkbox"?el.checked:el.value,role=symRole(o,P.comps);
-    if((role==="ddr"||role==="prot")&&o.cid&&P.comps[o.cid]&&!(o.el&&key in o.el)){P.comps[o.cid].elec={...(P.comps[o.cid].elec||{}),[key]:val}}else{o.el={...(o.el||{}),[key]:val}}
-    if(role==="ddr"||role==="prot"){const ee=elecOf(o,P.comps),txt=role==="prot"?rgProtTxt({...ee,type:ee.type||"disj"}):rgDdrTxt(ee);if(o.lbl!==undefined)o.lbl=txt;if(o.cid&&P.comps[o.cid])P.comps[o.cid].caracteristiques=txt}
-    P.dirty=true;pidDraw();return}
-  if(el.dataset.pcab){const o=selObj();if(!o)return;o.cable={...(o.cable||{}),[el.dataset.pcab]:el.value};P.dirty=true;pidDraw();return}
-  if(el.id==="palq"){P.palQ=el.value;const pos=el.selectionStart;$("#pidPal").innerHTML=palHtml();const n=$("#palq");n.focus();try{n.setSelectionRange(pos,pos)}catch{}return}
-  const o=selObj();
-  if(el.dataset.pd){P.doc[el.dataset.pd]=el.value;P.dirty=true;pidToolbar();if(el.dataset.pd==="terreR")pidDraw();if(e.type==="change"&&el.dataset.pd==="type"){$("#pidPal").innerHTML=palHtml();pidPropsRender()}return}
-  if(el.dataset.pc&&o&&e.type==="change"){pushUndo();if(el.value==="")delete o.cid;else o.cid=el.value==="__new"?newComp(o.k):el.value;pidAll();return}
-  if(el.dataset.pcf&&o?.cid&&P.comps[o.cid]){P.comps[o.cid][el.dataset.pcf]=el.value;if(el.dataset.pcf==="repere"||el.dataset.pcf==="nom")$("#pidPal").innerHTML=palHtml();pidDraw();return}
-  const k=el.dataset.pp;if(!k||!o)return;
-  o[k]=el.type==="checkbox"?el.checked:["size","w","h"].includes(k)?Math.max(1,+el.value||1):el.value;pidDraw()}
-async function pidSave(){
-  if(P.drawing)finishLine();
-  const p=pid(),usedIds=new Set(p.symbols.map(s=>s.cid).filter(Boolean));
-  const reps={};for(const c of Object.values(P.comps)){if(!c.repere)continue;if(reps[c.repere]&&(usedIds.has(c.id)||P.orig[c.id])){toast(`Repère en double : ${c.repere}. Corrigez-le avant d'enregistrer.`,4500);return}reps[c.repere]=c.id}
-  const d=clone(P.doc);delete d.id;d.updatedAt=new Date().toISOString();d.createdAt??=d.updatedAt;if(!d.titre)d.titre="Schéma sans titre";
-  try{
-    for(const c of Object.values(P.comps)){const isNew=!P.orig[c.id];if(isNew&&!usedIds.has(c.id))continue;if(!isNew&&JSON.stringify(c)===P.orig[c.id])continue;
-      const body=clone(c);delete body.id;body.updatedAt=new Date().toISOString();await S.db.collection("composants").doc(c.id).set(body);const saved={id:c.id,...body};P.comps[c.id]=saved;P.orig[c.id]=JSON.stringify(saved)}
-    await S.db.collection("schemas").doc(P.docId).set(d);P.isNew=false;P.dirty=false;P.aiNote="";pidToolbar();pidPropsRender();toast("Schéma et composants enregistrés")}
-  catch(err){toast(err.code==="invalid_argument"?"Enregistrement refusé : schéma trop volumineux ou droits insuffisants.":err.code==="quota_exceeded"?"Base pleine : supprimez des éléments inutiles.":"Échec de l'enregistrement, réessayez.",4500)}
-}
-document.addEventListener("keydown",e=>{
-  if(!P.open||$("#modalRoot").innerHTML)return;const tag=e.target.tagName;if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT")return;
-  const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
-  if(mod&&k==="z"){e.preventDefault();e.shiftKey?restore(P.redo,P.undo):restore(P.undo,P.redo);return}
-  if(mod&&k==="y"){e.preventDefault();restore(P.redo,P.undo);return}
-  if(mod&&k==="s"){e.preventDefault();pidSave();return}
-  if(k==="escape"){if(P.drawing)finishLine();else if(P.placing){P.placing=null;pidToolbar();$("#pidPal").innerHTML=palHtml()}else{P.sel=null;P.tool="select";pidAll()}return}
-  if(k==="enter"&&P.drawing){finishLine();return}
-  if((k==="delete"||k==="backspace")&&P.sel){e.preventDefault();delSel();return}
-  if(k==="r"&&P.sel?.t==="s"){const o=selObj();if(SYM[o.k]?.resize)return;pushUndo();o.rot=((o.rot||0)+(e.shiftKey?270:90))%360;pidDraw();return}
-  if(k==="v"){P.tool="select";P.placing=null;pidAll()}else if(k==="l"){P.tool="line";P.placing=null;pidAll()}else if(k==="t"){P.tool="text";P.placing=null;pidAll()}
-});
-
-/* ====================== Module IA ====================== */
-const PDFJS_V="3.11.174";
-function addScript(src){return new Promise((res,rej)=>{const s=document.createElement("script");s.src=src;s.onload=res;s.onerror=()=>rej(new Error("chargement"));document.head.appendChild(s)})}
-async function loadPdfJs(){if(window.pdfjsLib&&window.pdfjsWorker)return window.pdfjsLib;const base=`https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_V}/`;if(!window.pdfjsLib)await addScript(base+"pdf.min.js");if(!window.pdfjsWorker)await addScript(base+"pdf.worker.min.js");window.pdfjsLib.GlobalWorkerOptions.workerSrc=base+"pdf.worker.min.js";return window.pdfjsLib}
-async function isPdfFile(f){if(f.type==="application/pdf"||/\.pdf$/i.test(f.name||""))return true;try{const h=new Uint8Array(await f.slice(0,5).arrayBuffer());return String.fromCharCode(...h)==="%PDF-"}catch{return false}}
-async function toJpeg(file,max=2000){const bmp=await createImageBitmap(file);const sc=Math.min(1,max/Math.max(bmp.width,bmp.height));const c=document.createElement("canvas");c.width=Math.round(bmp.width*sc);c.height=Math.round(bmp.height*sc);const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(bmp,0,0,c.width,c.height);return await new Promise((r,j)=>c.toBlob(b=>b?r(b):j(new Error("conversion")),"image/jpeg",.88))}
-async function pdfToImages(file,max){let lib;try{lib=await loadPdfJs()}catch{throw{step:"pdflib"}}
-  let pdf;try{pdf=await lib.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,useSystemFonts:true}).promise}catch(e){throw{step:e?.name==="PasswordException"?"pdfpass":"pdfread",detail:e?.message}}const out=[];
-  for(let i=1;i<=Math.min(pdf.numPages,max);i++){const pg=await pdf.getPage(i),vp=pg.getViewport({scale:1}),sc=Math.min(2.5,1800/Math.max(vp.width,vp.height)),v=pg.getViewport({scale:sc});const c=document.createElement("canvas");c.width=Math.round(v.width);c.height=Math.round(v.height);const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);await pg.render({canvasContext:g,viewport:v}).promise;out.push(await new Promise(r=>c.toBlob(r,"image/jpeg",.88)))}return out}
-const AI={images:[],ctl:null,pageRes:new Map(),perCall:0};
-async function aiCall(prompt,opts,st){try{return await S.sample.json(prompt,{...opts,modelTier:"complex"})}
-  catch(e){if(e?.code==="upstream_error"&&!opts.signal?.aborted){if(st)st.textContent="Connexion interrompue, nouvelle tentative…";return await S.sample.json(prompt,{...opts,modelTier:"default"})}throw e}}
-async function wakeOn(){try{return await navigator.wakeLock?.request("screen")}catch{return null}}
-function rgMergePages(list){const M={general:{},tableaux:[],ddr:[],circuits:[],pieces:[],controle:{},remarques:[]},low=v=>String(v??"").trim().toLowerCase();
-  list.forEach(({r,pg})=>{if(!r||typeof r!=="object")return;const mp={},mt={},md={};
-    if(r.general&&typeof r.general==="object")Object.entries(r.general).forEach(([k,v])=>{if(v!==""&&v!=null&&(M.general[k]===undefined||M.general[k]===""))M.general[k]=v});
-    (Array.isArray(r.pieces)?r.pieces:[]).forEach(x=>{const f=M.pieces.find(o=>(o.id&&o.id===x.id)||low(o.nom)===low(x.nom));if(f)mp[x.id]=f.id;else{const id=x.id||uid();M.pieces.push({...x,id});mp[x.id]=id}});
-    (Array.isArray(r.tableaux)?r.tableaux:[]).forEach(x=>{const f=M.tableaux.find(o=>(o.id&&o.id===x.id)||low(o.nom)===low(x.nom))||(M.tableaux.length===1&&(r.tableaux||[]).length===1?M.tableaux[0]:null);if(f)mt[x.id]=f.id;else{const id=x.id||uid();M.tableaux.push({...x,id,piece:mp[x.piece]||x.piece});mt[x.id]=id}});
-    const T=v=>mt[v]||v||M.tableaux[0]?.id||"";
-    (Array.isArray(r.ddr)?r.ddr:[]).forEach(x=>{const f=M.ddr.find(o=>o.ident&&low(o.ident)===low(x.ident)&&o.tableau===T(x.tableau));if(f)md[x.id]=f.id;else{const id="p"+pg+"_"+(x.id||uid());M.ddr.push({...x,id,tableau:T(x.tableau)});md[x.id]=id}});
-    M.ddr.forEach(d=>{if(md[d.parent])d.parent=md[d.parent]});
-    (Array.isArray(r.circuits)?r.circuits:[]).forEach(c=>{const pts=(Array.isArray(c.points)?c.points:[]).map(q=>({...q,piece:mp[q.piece]||q.piece}));const L=String(c.lettre||"").toUpperCase(),tb=T(c.tableau);
-      const f=L&&M.circuits.find(o=>o.lettre===L&&o.tableau===tb);
-      if(f){f.points.push(...pts);["usage","ddr"].forEach(k=>{if(!f[k]&&c[k])f[k]=k==="ddr"?(md[c.ddr]||c.ddr):c[k]});["prot","cable"].forEach(k=>{if(c[k])Object.entries(c[k]).forEach(([kk,v])=>{f[k]=f[k]||{};if(!f[k][kk]&&v)f[k][kk]=v})})}
-      else M.circuits.push({...c,id:"p"+pg+"_"+(c.id||uid()),lettre:L,tableau:tb,ddr:md[c.ddr]||c.ddr||"",points:pts})});
-    if(r.controle&&typeof r.controle==="object")Object.entries(r.controle).forEach(([L,n])=>{const v=num(n);if(v!==null)M.controle[L.toUpperCase()]=(M.controle[L.toUpperCase()]||0)+v});
-    if(r.remarques)M.remarques.push((list.length>1?"p."+pg+" : ":"")+r.remarques)});
-  M.remarques=M.remarques.join(" ");if(!M.tableaux.length)delete M.tableaux;if(!M.pieces.length)delete M.pieces;return M}
-function rgPageCtx(M){if(!M)return "";const c=(M.circuits||[]).map(x=>`${x.lettre} (${clip(x.usage||"",30)}, ${x.points.length} points)`).join(", "),d=(M.ddr||[]).map(x=>`${x.ident} ${x.idn||"?"} mA`).join(", "),t=(M.tableaux||[]).map(x=>x.nom).join(", ");
-  return c||d?`\nDÉJÀ RELEVÉ SUR LES PAGES PRÉCÉDENTES — tableaux : ${t||"?"} ; différentiels : ${d||"aucun"} ; circuits : ${c||"aucun"}.\nSi un circuit se poursuit sur cette page, garde la même lettre et ne liste que ses points nouveaux (dans l'ordre) ; réutilise les mêmes "ident" de différentiels et les mêmes noms de tableaux.`:""}
-function aiFail(st,e,m,mode){const code=e?.code||"erreur",trunc=code==="invalid_json"&&/cut|short|length|trunc|limit|tronq/i.test(e?.message||"");
-  const msg=trunc?"La réponse de l'IA a été coupée avant la fin : le schéma est trop volumineux pour une seule génération.":aiErr(code);
-  st.innerHTML=`${esc(msg)} <span class="muted">(code : ${esc(code)}${e?.message?" — "+esc(clip(e.message,160)):""})</span>`+(["upstream_error","cancelled","rate_limited"].includes(code)?` <button class="btn small primary" id="ai_resume">${AI.pageRes.size?"Reprendre (pages déjà lues conservées)":"Réessayer"}</button>`:"")+(["invalid_json","empty_completion","no_symbols"].includes(code)&&!AI.compact?` <button class="btn small" id="ai_retry">Réessayer en version condensée</button>`:"");
-  const r=$("#ai_retry",m);if(r)r.onclick=()=>{AI.compact=true;AI.pageRes.clear();runAi(m,mode)};const rs=$("#ai_resume",m);if(rs)rs.onclick=()=>runAi(m,mode);
-  try{console.warn("IA",code,e?.message,(e?.text||"").length)}catch{}}
-const AI_COMPACT=`\nCONTRAINTE DE TAILLE (impérative) : au plus 35 symboles et 45 liaisons, noms de 30 caractères maximum, aucun texte libre. Si le document est plus grand, traite seulement la partie principale (ex. le tableau principal) et liste le reste dans "remarques".`;
-const AI_FMT=`\nÉcris le JSON sur une seule ligne, sans indentation ni espaces superflus.`;
-const aiErr=c=>({no_symbols:"La réponse ne contient aucun symbole exploitable : précisez la description ou joignez une image plus lisible.",upstream_error:"Le service n'a pas répondu (interruption ou délai dépassé).",empty_completion:"L'IA n'a rien renvoyé.",not_granted:"L'accès à Claude a été refusé pour cette page.",rate_limited:"Trop de demandes ou limite d'utilisation atteinte : réessayez plus tard.",refused:"La demande a été refusée : reformulez la description.",invalid_json:"La réponse n'était pas exploitable : relancez, ou simplifiez la demande.",image_rejected:"Une image n'a pas été acceptée (format ou taille).",prompt_too_large:"Demande trop volumineuse : réduisez la description ou le nombre de pages.",session_expired:"Session expirée : reconnectez-vous à Claude.",cancelled:"Génération arrêtée."}[c]||"La génération a échoué. Réessayez.");
-async function openAi({mode="new",reseauId="",type="pid"}={}){
-  if(!S.sample){toast("L'IA n'est pas disponible dans cette vue.");return}
-  const lim=await S.sample.limits().catch(()=>null),maxImg=lim?.images?.maxCount?Math.max(lim.images.maxCount,12):0;AI.perCall=lim?.images?.maxCount||0;AI.images=[];AI.compact=false;AI.pageRes=new Map();
-  const t=mode==="edit"?P.doc.type:type;
-  modal(`<div class="spread"><h3>${mode==="rgie"?"Remplir le dossier RGIE avec l'IA":mode==="edit"?"Modifier le schéma avec l'IA":"Générer un schéma avec l'IA"}</h3><button class="btn small" id="ai_x">Fermer</button></div>
-   ${mode==="rgie"?`<p class="note">L'IA complète le dossier RGIE (circuits, protections, différentiels, sections, points, pièces) à partir de votre description et/ou d'une photo du tableau ou d'un ancien schéma. Vérifiez le résultat avant d'enregistrer.</p>`:mode==="new"?`<div class="form">
-     <label class="f" for="ai_titre"><span>Titre</span><input id="ai_titre" placeholder="ex. Unifilaire du tableau principal"></label>
-     <label class="f" for="ai_type"><span>Type de schéma</span><select id="ai_type">${Object.entries(SCHEMA_TYPES).map(([k,v])=>`<option value="${k}" ${k===t?"selected":""}>${esc(v.n)}</option>`).join("")}</select></label>
-     <label class="f" for="ai_res"><span>Réseau</span><select id="ai_res"><option value="">—</option>${list("reseaux").map(r=>`<option value="${esc(r.id)}" ${r.id===reseauId?"selected":""}>${esc(r.nom)}</option>`).join("")}</select></label></div>`:`<p class="note">Le schéma actuel est transmis à l'IA avec vos consignes ; le résultat le remplace (annulable avec ↶).</p>`}
-   <label class="f full" for="ai_desc"><span>${mode==="edit"?"Modifications souhaitées":mode==="rgie"?"Description de l'installation électrique":"Description de l'installation"}</span><textarea id="ai_desc" rows="6" placeholder="${mode==="edit"?"ex. Ajoute un clapet anti-retour après la pompe et une sonde de température sur le départ.":"ex. Tableau principal : disjoncteur général 40 A, différentiel 300 mA, différentiel 30 mA type A pour salle de bain et cuisine, 6 circuits prises 16 A, 4 circuits éclairage 10 A, onduleur SMA 3,8 kW sur disjoncteur 20 A…"}"></textarea></label>
-   ${maxImg?`<label class="drop" for="ai_files"><input type="file" id="ai_files" multiple accept="image/*,application/pdf,.pdf" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/></svg> Joindre une photo, un scan ou un PDF d'un schéma existant (${maxImg} pages max ; retirez celles qui ne sont pas des schémas)</label><div class="photos" id="ai_prev"></div>`:`<p class="note">L'envoi d'images n'est pas disponible dans cette vue : seule la description sera utilisée.</p>`}
-   <label class="f check" for="ai_reuse"><input type="checkbox" id="ai_reuse" checked> Réutiliser les composants existants (${list("composants").length})</label>
-   ${mode==="new"?`<label class="f check" for="ai_dossier" id="ai_dossier_l"><input type="checkbox" id="ai_dossier" ${(S.rgie?.circuits||[]).length?"":"checked"}> Importer dans le dossier RGIE (remplace ses circuits et génère unifilaire + plans de position)</label>`:""}
-   <p class="note" id="ai_norme"></p>
-   <div id="ai_status" class="note" aria-live="polite"></div>
-   <div class="row" style="justify-content:flex-end"><button class="btn" id="ai_stop" hidden>Arrêter</button><button class="btn primary" id="ai_go">${mode==="edit"?"Appliquer":"Générer"}</button></div>`,m=>{
-    const norme=()=>{const dl=$("#ai_dossier_l",m);if(dl)dl.hidden=$("#ai_type",m)?.value!=="unifilaire";if(mode==="rgie"){$("#ai_norme",m).textContent="Référentiel : RGIE Livre 1, section 3.1.2 et tableau 2.23.";return}const tt=mode==="edit"?P.doc.type:$("#ai_type",m).value;$("#ai_norme",m).textContent="Normes appliquées : "+SCHEMA_TYPES[tt].norme+"."+(tt==="unifilaire"&&mode==="new"?" L'IA relève les circuits et chaque symbole du document (libellés recopiés), puis l'application dessine le schéma au format RGIE.":"")};norme();$("#ai_type",m)?.addEventListener("change",norme);
-    $("#ai_x",m).onclick=()=>{AI.ctl?.abort();closeModal()};
-    const fi=$("#ai_files",m);if(fi)fi.onchange=async()=>{const st=$("#ai_status",m),errs=[];for(const f of fi.files){if(AI.images.length>=maxImg){toast(`${maxImg} image(s) maximum.`);break}
-      try{if(await isPdfFile(f)){st.textContent=`Conversion du PDF ${f.name}…`;const pages=await pdfToImages(f,maxImg-AI.images.length);AI.images.push(...pages.map((b,i)=>({blob:b,name:`${f.name} p.${i+1}`})));errs.push(`${f.name} : ${pages.length} page(s) converties en image.`)}
-        else{try{AI.images.push({blob:await toJpeg(f,2000),name:f.name})}catch{throw{step:"img"}}}}
-      catch(e){errs.push(`${f.name} : ${({pdflib:"le lecteur PDF n'a pas pu être chargé (connexion au CDN bloquée ?). Réessayez, ou joignez une capture d'écran de la page.",pdfpass:"PDF protégé par mot de passe : retirez la protection ou joignez une capture d'écran.",pdfread:"PDF illisible ou endommagé"+(e?.detail?" ("+e.detail+")":"")+".",img:"format d'image non lisible par le navigateur (HEIC ?) : enregistrez-la en JPEG ou PNG."})[e?.step]||"lecture impossible."}`)}}
-      st.textContent=errs.join(" ");prev();fi.value=""};
-    const prev=()=>{const pv=$("#ai_prev",m);if(!pv)return;(AI.urls||[]).forEach(u=>URL.revokeObjectURL(u));AI.urls=AI.images.map(x=>URL.createObjectURL(x.blob));
-      pv.innerHTML=AI.images.map((x,i)=>`<div class="ph"><img src="${AI.urls[i]}" alt="${esc(x.name)}"><div class="cap"><span class="note" style="flex:1">${esc(clip(x.name,24))}</span><button class="btn small danger" data-rmimg="${i}" aria-label="Retirer ${esc(x.name)}">✕</button></div></div>`).join("")+(AI.images.length?`<p class="note" style="flex-basis:100%;margin:0">${AI.images.length} page(s) seront analysées.</p>`:"")};
-    $("#ai_prev",m)?.addEventListener("click",ev=>{const b=ev.target.closest("[data-rmimg]");if(!b)return;AI.images.splice(+b.dataset.rmimg,1);prev()});
-    $("#ai_go",m).onclick=()=>runAi(m,mode);
-    $("#ai_stop",m).onclick=()=>AI.ctl?.abort();
-  });
-}
-function aiLibrary(type){const kinds=[...new Set([...(PAL[type]||PAL.pid).flatMap(g=>g[1]),"equipement","jonction","cadre"])];
-  return kinds.map(k=>{const d=SYM[k];return `${k} | ${d.n} | ${d.nc?"pas de composant":"classe "+(d.c||"A")} | ports ${d.ports.length?d.ports.map((p,i)=>`${i}:(${p[0]},${p[1]})`).join(" "):"aucun"}${d.resize?(k==="module"?" | w = largeur en modules":" | w,h = dimensions"):""}`}).join("\n")}
-function aiRules(type){return{
- pid:`Schéma P&ID selon ISO 10628-1 et ISO 10628-2 (symboles ISO 14617). Écoulement principal de gauche à droite, équipements alignés sur des axes horizontaux, conduites orthogonales sans croisement inutile. Instruments : symbole "instrument" avec "fn" = lettres IEC 62424 (1re lettre grandeur : T température, P pression, F débit, L niveau, M humidité ; lettres suivantes : I indication, C régulation, A alarme, S commutation), ex. "TI", "PIC". Chaque liaison a un "fluide" parmi : ${Object.keys(RESEAU_TYPES).join(", ")}. Style "principal" pour les conduites, "signal" pour les liaisons d'instrumentation.`,
- unifilaire:`Schéma unifilaire selon IEC 60617 et les usages RGIE : arrivée du réseau en haut, compteur (e_compteur, BH) puis appareil de tête (disjoncteur général e_contact/e_disj classé QA, ou interrupteur-sectionneur QB), différentiel(s) (e_diff, FB) puis jeu de barres horizontal (liaison style "barre" dont les extrémités ne sont pas raccordées), départs verticaux vers le bas espacés de 80 : protection (e_disj classe FC, caractéristiques "C16 A" etc.) puis récepteur (e_prise_t, e_lampe, e_chauff, e_moteur, equipement, chaudiere…). Indique les sections dans "label" des liaisons (ex. "3G2,5 mm²"). Style "cable" pour les conducteurs, fluide "Encre (noir)".`,
- tableau:`Plan de tableau (vue de face) : symbole "module" pour chaque appareil modulaire, w = nombre de modules de 18 mm (disjoncteur 1P+N = 1, différentiel 2P = 2, différentiel 4P = 4, compteur modulaire 4). Modules jointifs sur une rangée : centres espacés de 9*(w1+w2) entre deux modules voisins ; rangées espacées de 140 verticalement. Une liaison de style "rail" par rangée, horizontale, passant par le centre des modules et dépassant de 20 de chaque côté. Encadre l'ensemble dans un "cadre" (w,h) libellé du nom du coffret. Réutilise les composants du schéma unifilaire (mêmes repères, mêmes caractéristiques) en les référençant par leur id.`,
- position:`Plan de position (implantation) : chaque pièce est un "cadre" (w,h ; échelle 1 m = 50 unités) libellé du nom de la pièce, juxtaposés comme sur le plan ; murs éventuels en liaisons de style "mur". Place prises (e_prise, e_prise_t), points lumineux (e_lampe), interrupteurs (e_inter, e_va, e_bp) et équipements à leur emplacement, prises et interrupteurs contre les murs, points lumineux au centre des pièces. Pas de liaisons électriques sauf demande (sinon style "cable", fluide "Encre (noir)").`}[type]}
-function aiCurrent(){const p=pid(),C=P.comps;return JSON.stringify({composants:[...new Set(p.symbols.map(s=>s.cid).filter(Boolean))].map(id=>({ref:id,id,repere:C[id]?.repere,nom:C[id]?.nom,k:C[id]?.k,code:C[id]?.code,fn:C[id]?.fn,localisation:C[id]?.localisation,caracteristiques:C[id]?.caracteristiques})),
-  symboles:p.symbols.map(s=>({ref:s.id,composant:s.cid||null,k:s.k,x:s.x,y:s.y,rot:s.rot||0,w:s.w,h:s.h,label:s.label})),
-  liaisons:p.lines.map(l=>{const ep=endPts(l,p);return{de:l.a?{symbole:l.a.s,port:l.a.p}:null,vers:l.b?{symbole:l.b.s,port:l.b.p}:null,points:ep,fluide:Object.entries(PID_COLORS).find(([n,c])=>c===l.color)?.[0]||"",style:l.style,fleche:!!l.arrow,label:l.label}}),
-  textes:p.texts.map(t=>({x:t.x,y:t.y,txt:t.txt,size:t.size}))})}
-function aiPrompt({type,titre,desc,reuse,mode,nImg}){
-  const comps=reuse?list("composants").map(c=>`${c.id} | ${c.repere} | ${c.nom} | ${c.code||""} | ${c.k||""} | ${c.localisation||""} | ${c.caracteristiques||""}`).join("\n"):"";
-  const used=list("composants").map(c=>c.repere).filter(Boolean).join(", ");
-  return `Tu es dessinateur-projeteur en techniques spéciales du bâtiment (Belgique). Tu produis un schéma "${SCHEMA_TYPES[type].n}" sous forme de données JSON qui seront dessinées automatiquement.
-
-NORMES
-- ${aiRules(type)}
-- Désignation de chaque composant selon IEC 81346-2:2019 (aspect produit) : "-" + code de classe + numéro, ex. -QM1 (vanne d'arrêt), -FC3 (disjoncteur divisionnaire), -FB1 (différentiel), -EM1 (chaudière), -GP1 (pompe). Classes disponibles : ${Object.entries(CODES).map(([k,v])=>k+" "+v).join(" ; ")}.
-- Repères déjà utilisés (à ne pas réattribuer à un nouveau composant) : ${used||"aucun"}.
-
-BIBLIOTHÈQUE (k | nom | classe | ports relatifs au centre pour rot=0)
-${aiLibrary(type)}
-Utilise uniquement ces valeurs de "k". "rot" ∈ {0,90,180,270}, rotation horaire autour du centre.
-
-${reuse?`COMPOSANTS EXISTANTS (id | repère | nom | classe | k | localisation | caractéristiques)
-${comps||"aucun"}
-Si un élément du schéma correspond à un composant existant (même équipement physique), réutilise-le en mettant son id dans "id" et garde son repère. Sinon "id": null et crée un nouveau repère libre.
-`:"Ne réutilise aucun composant existant : crée tous les composants (\"id\": null).\n"}
-MISE EN PAGE
-Coordonnées en unités de plan, origine en haut à gauche, x vers la droite, y vers le bas, multiples de 10. Au moins 90 entre centres de symboles voisins (sauf modules jointifs). Une liaison relie deux ports : "de" et "vers" = {"symbole": ref du symbole, "port": index}. "points" = coudes intermédiaires facultatifs ([x,y]) ; sans coudes, un coude orthogonal est ajouté automatiquement. Une extrémité libre se donne par "de": null ou "vers": null et le premier ou le dernier point de "points".
-Ajoute des textes courts si utile (titre de zone, hypothèse). Tout en français.
-
-${mode==="edit"?`SCHÉMA ACTUEL (même format que la réponse ; conserve les ref et les id des éléments que tu ne modifies pas)
-${aiCurrent()}
-
-MODIFICATIONS DEMANDÉES
-${desc||"(aucune consigne : nettoie la mise en page et complète les repères manquants)"}
-Renvoie le schéma COMPLET après modification.`:`DEMANDE
-Titre : ${titre||"(à proposer)"}
-${desc||"(pas de description)"}`}
-${nImg?`${nImg} image(s) jointe(s) : photo, scan ou pages PDF d'un schéma ou d'un tableau existant. Relève fidèlement les composants, repères, calibres et liaisons visibles ; ce qui est illisible va dans "remarques".`:""}
-
-RÉPONSE : uniquement un objet JSON de la forme
-{"titre":"…","composants":[{"ref":"c1","id":null,"repere":"-QM1","nom":"Vanne générale","k":"vanne","code":"QM","fn":"","localisation":"cave","caracteristiques":"DN20"}],
-"symboles":[{"ref":"s1","composant":"c1","k":"vanne","x":200,"y":100,"rot":0,"w":null,"h":null,"label":""}],
-"liaisons":[{"de":{"symbole":"s1","port":1},"vers":{"symbole":"s2","port":0},"points":[],"fluide":"Eau froide","style":"principal","fleche":true,"label":"DN20"}],
-"textes":[{"x":40,"y":30,"txt":"…","size":12}],
-"remarques":"hypothèses et points à vérifier, en 1 à 3 phrases"}
-"composant" d'un symbole = ref d'un élément de "composants" (null pour jonction, cadre, e_terre ; "label" sert alors de libellé).`+AI_FMT+(AI.compact?AI_COMPACT:"");
-}
-async function runAi(m,mode){
-  const st=$("#ai_status",m),go=$("#ai_go",m),stop=$("#ai_stop",m);
-  if(mode==="rgie"){const desc=$("#ai_desc",m).value.trim();if(!desc&&!AI.images.length){st.textContent="Décrivez l'installation ou joignez une photo.";return}
-    AI.ctl=new AbortController();go.disabled=true;stop.hidden=false;st.textContent="Analyse en cours… (de 30 secondes à 2 minutes)";
-    try{const res=await aiCall(rgiePrompt(desc,Math.min(AI.images.length,AI.perCall)),{signal:AI.ctl.signal,images:AI.images.length?AI.images.slice(0,AI.perCall).map(x=>x.blob):undefined,onText:({text})=>{st.textContent=`Encodage du dossier… ${text.length} caractères`}},st);
-      S.rgieNote=rgieApplyAi(res||{});closeModal();rerenderKeepScroll();toast("Dossier complété : vérifiez puis enregistrez.",4000)}
-    catch(e){aiFail(st,e,m,mode)}finally{go.disabled=false;stop.hidden=true;AI.ctl=null}return}
-  const type=mode==="edit"?P.doc.type:$("#ai_type",m).value,titre=mode==="edit"?P.doc.titre:$("#ai_titre",m).value.trim(),reseauId=mode==="edit"?P.doc.reseauId:$("#ai_res",m).value;
-  const desc=$("#ai_desc",m).value.trim(),reuse=$("#ai_reuse",m).checked;
-  if(!desc&&!AI.images.length&&mode==="new"){st.textContent="Décrivez l'installation ou joignez un fichier.";return}
-  if(mode==="new"&&type==="unifilaire"){const toDossier=$("#ai_dossier",m)?.checked;
-    AI.ctl=new AbortController();go.disabled=true;stop.hidden=false;st.textContent="Relevé du schéma en cours… (de 30 secondes à 2 minutes)";
-    const wl=await wakeOn();
-    try{let res;const key=desc+"|"+(AI.compact?1:0),n=AI.images.length;
-      if(!n)res=await aiCall(rgiePrompt(desc,0,true),{signal:AI.ctl.signal,onText:({text})=>{st.textContent=`Relevé des circuits… ${text.length} caractères`}},st);
-      else{const got=[];for(let i=0;i<n;i++){const im=AI.images[i],c=AI.pageRes.get(im.blob);let r;
-          if(c&&c.key===key)r=c.r;
-          else{st.textContent=`Page ${i+1}/${n} : analyse… (30 s à 1 min 30 par page ; gardez l'écran allumé)`;
-            r=await aiCall(rgiePrompt(desc,1,true,{i:i+1,n,M:got.length?rgMergePages(got):null}),{signal:AI.ctl.signal,images:[im.blob],onText:({text})=>{st.textContent=`Page ${i+1}/${n} : relevé… ${text.length} caractères`}},st);
-            AI.pageRes.set(im.blob,{key,r})}
-          got.push({r,pg:i+1})}
-        res=rgMergePages(got)}
-      const mm=rgModel();mm.ddr=[];mm.circuits=[];const note=rgieApplyAi(res||{},mm);
-      if(!mm.circuits.length)throw{code:"no_symbols"};
-      mm.circuits.forEach(c=>(c.points||[]).forEach(p=>{if(!p.id)p.id=uid()}));["tableaux","ddr","circuits","pieces"].forEach(k=>mm[k].forEach(o=>{if(!o.id)o.id=uid()}));
-      closeModal();
-      if(toDossier){await rgieGenerate(mm,note||"Schéma relevé et importé dans le dossier RGIE.");return}
-      const{C,changed}=rgSyncComps(mm);let all={symbols:[],lines:[],texts:[]},dy=0;
-      mm.tableaux.forEach(t=>{const g=genUnifilaire(mm,t,C);const bb=pidBBox(g.pid);const sh=o=>({...o,y:o.y+dy-bb.y});all.symbols.push(...g.pid.symbols.map(sh));all.lines.push(...g.pid.lines.map(l=>({...l,pts:l.pts.map(p=>[p[0],p[1]+dy-bb.y])})));all.texts.push(...g.pid.texts.map(sh));dy+=bb.h+120});
-      const extra={};Object.keys(changed).forEach(id=>extra[id]=C[id]);
-      openSchema(null,{draft:{titre:titre||res?.titre||"Schéma unifilaire importé",type:"unifilaire",reseauId,terreR:mm.general.terreR||"",pid:all,source:{kind:"ia",consigne:desc.slice(0,2000),date:new Date().toISOString()}},extraComps:extra,aiNote:note});
-    }catch(e){aiFail(st,e,m,mode)}finally{go.disabled=false;stop.hidden=true;AI.ctl=null;wl?.release?.().catch?.(()=>{})}return}
-  AI.ctl=new AbortController();go.disabled=true;stop.hidden=false;st.textContent="Réflexion en cours… (de 30 secondes à 2 minutes)";
-  try{
-    const res=await aiCall(aiPrompt({type,titre,desc,reuse,mode,nImg:Math.min(AI.images.length,AI.perCall)}),{signal:AI.ctl.signal,images:AI.images.length?AI.images.slice(0,AI.perCall).map(x=>x.blob):undefined,onText:({text})=>{st.textContent=`Rédaction du schéma… ${text.length} caractères`}},st);
-    const out=aiToSchema(res,{type,reuse});
-    if(!out.pid.symbols.length)throw{code:"no_symbols"};
-    closeModal();
-    if(mode==="edit"){pushUndo();Object.assign(P.comps,out.newComps);P.doc.pid=out.pid;P.aiNote=out.note;P.sel=null;fitView();pidAll();toast("Schéma mis à jour : vérifiez puis enregistrez.")}
-    else openSchema(null,{draft:{titre:titre||out.titre||"Schéma généré",type,reseauId,pid:out.pid,source:{kind:"ia",consigne:desc.slice(0,2000),date:new Date().toISOString()}},extraComps:out.newComps,aiNote:out.note});
-  }catch(e){aiFail(st,e,m,mode);if(e?.code==="not_granted")go.hidden=true}
-  finally{go.disabled=false;stop.hidden=true;AI.ctl=null}
-}
-function aiToSchema(r,{type,reuse}){
-  const exist=S.data.composants||{},newComps={},refMap={},usedReps=new Set(Object.values(exist).map(c=>c.repere));
-  const mkRep=(want,code)=>{let rp=String(want||"").trim();if(rp&&!rp.startsWith("-"))rp="-"+rp;if(rp&&!usedReps.has(rp)){usedReps.add(rp);return rp}for(let n=1;n<999;n++){const t=`-${code||"A"}${n}`;if(!usedReps.has(t)){usedReps.add(t);return t}}return "-"+(code||"A")};
-  const mkComp=(c,k)=>{const d=SYM[k]||SYM.equipement,id=uid(),code=CODES[c.code]?c.code:(d.c||"A");newComps[id]={id,repere:mkRep(c.repere,code),nom:String(c.nom||d.n).slice(0,120),k,code,cat:d.cat||"Équipement",fn:String(c.fn||"").slice(0,6),localisation:String(c.localisation||"").slice(0,80),caracteristiques:String(c.caracteristiques||"").slice(0,120),reseaux:[],createdAt:new Date().toISOString()};return id};
-  for(const c of Array.isArray(r?.composants)?r.composants:[]){const k=SYM[c.k]?c.k:"equipement";let id=null;
-    if(reuse&&c.id&&exist[c.id])id=c.id;else if(reuse&&c.repere){const ex=Object.values(exist).find(x=>x.repere===c.repere&&(x.nom||"").toLowerCase().slice(0,6)===(String(c.nom||"")).toLowerCase().slice(0,6));if(ex)id=ex.id}
-    refMap[c.ref]=id||mkComp(c,k)}
-  const symbols=[],symRef={};
-  for(const s of Array.isArray(r?.symboles)?r.symboles:[]){const k=SYM[s.k]?s.k:"equipement",d=SYM[k];const inst={id:uid(),k,x:snapv(+s.x||0),y:snapv(+s.y||0),rot:[0,90,180,270].includes(+s.rot)?+s.rot:0};
-    if(k==="module")inst.w=Math.min(12,Math.max(1,Math.round(+s.w||1)));if(k==="cadre"){inst.w=Math.max(40,snapv(+s.w||200));inst.h=Math.max(30,snapv(+s.h||120));inst.label=String(s.label||"").slice(0,60)}
-    if(!d.nc){let cid=refMap[s.composant];if(!cid&&s.composant&&exist[s.composant])cid=s.composant;inst.cid=cid||mkComp({nom:s.label},k)}
-    symbols.push(inst);symRef[s.ref]=inst}
-  for(let pass=0;pass<4;pass++)for(let i=0;i<symbols.length;i++)for(let j=i+1;j<symbols.length;j++){const a=symbols[i],b=symbols[j];if(a.k==="cadre"||b.k==="cadre"||a.k==="module"||b.k==="module"||a.k==="jonction"||b.k==="jonction")continue;if(Math.abs(a.x-b.x)<40&&Math.abs(a.y-b.y)<40)b.x+=60}
-  const lines=[];const toPt=p=>Array.isArray(p)&&p.length>=2&&isFinite(+p[0])&&isFinite(+p[1])?[snapv(+p[0]),snapv(+p[1])]:null;
-  for(const l of Array.isArray(r?.liaisons)?r.liaisons:[]){const A=l.de&&symRef[l.de.symbole],B=l.vers&&symRef[l.vers.symbole];
-    const pa=A?Math.min(Math.max(0,+l.de.port||0),Math.max(0,SYM[A.k].ports.length-1)):0,pb=B?Math.min(Math.max(0,+l.vers.port||0),Math.max(0,SYM[B.k].ports.length-1)):0;
-    let mid=(Array.isArray(l.points)?l.points:[]).map(toPt).filter(Boolean);
-    const start=A&&SYM[A.k].ports.length?rotPt(SYM[A.k].ports[pa],A):mid.shift(),end=B&&SYM[B.k].ports.length?rotPt(SYM[B.k].ports[pb],B):mid.pop();
-    const pts=[start,...mid,end].filter(Boolean);if(pts.length<2)continue;
-    const style=LSTYLES[l.style]?l.style:(SCHEMA_TYPES[type]||SCHEMA_TYPES.pid).style;
-    lines.push({id:uid(),pts,a:A&&SYM[A.k].ports.length?{s:A.id,p:pa}:null,b:B&&SYM[B.k].ports.length?{s:B.id,p:pb}:null,color:PID_COLORS[l.fluide]||(type==="pid"?"#1e4a72":"ink"),style,arrow:!!l.fleche,label:String(l.label||"").slice(0,40)})}
-  const texts=(Array.isArray(r?.textes)?r.textes:[]).filter(t=>t&&t.txt).map(t=>({id:uid(),x:snapv(+t.x||0),y:snapv(+t.y||0),txt:String(t.txt).slice(0,160),size:[9,10,12,14,18,24].includes(+t.size)?+t.size:12}));
-  const usedC=new Set(symbols.map(s=>s.cid));Object.keys(newComps).forEach(id=>{if(!usedC.has(id))delete newComps[id]});
-  return{pid:{symbols,lines,texts},newComps,note:String(r?.remarques||"").slice(0,600),titre:String(r?.titre||"").slice(0,120)};
-}
-
-/* ====================== Dossier RGIE (Livre 1, section 3.1.2) ====================== */
-const RG_KINDS={
- prise_t:{n:"Socle de prise avec terre",k:"e_prise_t",sock:1},prise:{n:"Socle de prise sans terre",k:"e_prise",sock:1},
- lampe:{n:"Point lumineux",k:"e_lampe"},inter:{n:"Interrupteur",k:"e_inter",cmd:1},va:{n:"Interrupteur va-et-vient",k:"e_va",cmd:1},bp:{n:"Bouton-poussoir",k:"e_bp",cmd:1},
- boite:{n:"Boîte de connexion",k:"e_boite"},
- chauff:{n:"Chauffage électrique",k:"e_chauff",comp:1,code:"EB"},moteur:{n:"Moteur / ventilateur",k:"e_moteur",comp:1,code:"MA"},appareil:{n:"Appareil fixe",k:"equipement",comp:1,code:"A"},
- lave_linge:{n:"Lave-linge",k:"e_lavelinge",comp:1,code:"A"},seche_linge:{n:"Sèche-linge",k:"e_sechelinge",comp:1,code:"A"},lave_vaisselle:{n:"Lave-vaisselle",k:"e_lavevaisselle",comp:1,code:"A"},four:{n:"Four",k:"e_four",comp:1,code:"EB"},cuisson:{n:"Taque / cuisinière",k:"e_cuisson",comp:1,code:"EB"},micro:{n:"Micro-ondes",k:"equipement",comp:1,code:"A"},frigo:{n:"Réfrigérateur",k:"e_frigo",comp:1,code:"EQ"},congel:{n:"Congélateur",k:"e_congel",comp:1,code:"EQ"},boiler:{n:"Chauffe-eau / boiler",k:"e_boiler",comp:1,code:"EB"},hotte:{n:"Hotte",k:"e_ventil",comp:1,code:"GQ"},vmc:{n:"VMC / ventilateur",k:"e_ventil",comp:1,code:"GQ"},volet:{n:"Volet / store motorisé",k:"e_volet",comp:1,code:"MA"},sonnette:{n:"Sonnette",k:"e_sonnette",comp:1,code:"A"},chaudiere:{n:"Chaudière / brûleur",k:"chaudiere",comp:1,code:"EM"},pompe:{n:"Pompe / circulateur",k:"e_moteur",comp:1,code:"GP"},data:{n:"Prise data / TV",k:"e_data"},chauff_sol:{n:"Chauffage par le sol",k:"e_chauff",comp:1,code:"EB"},
- ve:{n:"Borne de charge",k:"equipement",comp:1,code:"A"},pv:{n:"Panneaux photovoltaïques",k:"e_pv",comp:1,code:"GC"},ond:{n:"Onduleur",k:"e_ond",comp:1,code:"TB"},batt:{n:"Batterie",k:"e_batt",comp:1,code:"CC"},
- tableau:{n:"Tableau divisionnaire",k:"tableau",comp:1,code:"CM"}};
-const RG_UN=["230 V ~ monophasé (2 conducteurs)","3 × 230 V ~ triphasé","3N 400 V ~ triphasé + neutre"];
-const RG_CABLES=["XVB","XGB","EXVB","VOB","XFVB","XVB-F2","H07V-U (VOB)","YMvK","Autre"],RG_COND=["2G","3G","4G","5G","2×","3×","4×","5×"],RG_SECT=["1,5","2,5","4","6","10","16","25"],RG_POSE=["Encastré","Apparent","Sous tube encastré","Sous tube apparent","Goulotte","Enterré","Gaine technique"];
-const RG_NIV=["Cave (-1)","Rez-de-chaussée","Étage (+1)","Grenier","Extérieur"];
-const num=v=>{const n=parseFloat(String(v??"").replace(",","."));return isFinite(n)?n:null};
-const rgRef=(c,i)=>`${c.lettre||"?"}${i+1}`;
-const rgDefault=()=>({general:{adresse:S.bien.adresse||"",un:RG_UN[0],reseau:"TT",equiPrincipale:true,numero:"1",revision:"0"},tableaux:[{id:uid(),nom:"Tableau principal",piece:"",alimCircuit:""}],ddr:[],circuits:[],pieces:[]});
-function rgModel(){const m=clone(S.rgie&&S.rgie.general?S.rgie:rgDefault());["tableaux","ddr","circuits","pieces"].forEach(k=>m[k]??=[]);m.general??={};return m}
-const rgProtTxt=p=>p?[p.type==="fus"?"Fusible":"Disj.",p.type==="fus"?(p.courbe||"gG"):(p.courbe||""),p.in?p.in+" A":"",p.poles?p.poles+"P":""].filter(Boolean).join(" "):"";
-const rgDdrTxt=d=>[d.idn?d.idn+" mA":"",d.type?"type "+d.type:"",d.in?d.in+" A":"",d.poles?d.poles+"P":""].filter(Boolean).join(" · ");
-const rgCableTxt=c=>c?[[c.type,(c.cond||"")+(c.section||"")].filter(Boolean).join(" "),c.pose].filter(Boolean).join(" · "):"";
-
-/* Contrôles indicatifs (ne remplacent pas l'organisme agréé) */
-function rgieChecks(m){
-  const out=[],g=m.general||{},P=Object.fromEntries((m.pieces||[]).map(p=>[p.id,p])),D=Object.fromEntries((m.ddr||[]).map(d=>[d.id,d]));
-  const add=(lvl,msg)=>out.push({lvl,msg});
-  if(!g.adresse)add("bad","Adresse de l'installation manquante (obligatoire sur les deux documents).");
-  if(!g.respNom)add("bad","Nom et qualité du responsable de l'exécution des travaux manquants.");
-  if(!g.un)add("warn","Tension nominale Un non renseignée.");
-  if(!g.cableEntree)add("warn","Section du câble d'entrée du tableau principal non renseignée.");
-  if(num(g.terreR)===null)add("warn","Résistance de dispersion de la prise de terre non renseignée (les règles pour RE ≤ 30 Ω sont appliquées).");
-  rgieRules(rgieModelToA(m)).forEach(o=>{if(o.lvl!=="info"||!/terre inconnue/.test(o.msg))out.push({...o,msg:o.msg+(o.ref?` (Livre 1, ${o.ref})`:"")})});
-  for(const c of m.circuits||[])(c.points||[]).forEach((p,i)=>{if(!p.piece)add("warn",`${rgRef(c,i)} : pièce non renseignée (absent du plan de position).`)});
-  if(!(m.circuits||[]).length)add("warn","Aucun circuit encodé.");
-  if(!out.some(o=>o.lvl==="bad"||o.lvl==="warn"))add("ok","Aucun écart détecté par les contrôles indicatifs.");
-  return out.sort((a,b)=>issueRank[a.lvl]-issueRank[b.lvl]);
-}
-
-/* ---------- Formulaire ---------- */
-function vRgie(){if(!S.editor)S.editor={kind:"rgie",inline:true,draft:rgModel()};return edRgie()}
-const opt=(arr,v,blank=true)=>(blank?`<option value="">—</option>`:"")+arr.map(x=>{const [val,lab]=Array.isArray(x)?x:[x,x];return `<option value="${esc(val)}" ${String(val)===String(v??"")?"selected":""}>${esc(lab)}</option>`}).join("");
-const cell=(path,v,o={})=>o.sel?`<select aria-label="${esc(o.al||"")}" data-b="${esc(path)}">${opt(o.sel,v,o.blank!==false)}</select>`:`<input aria-label="${esc(o.al||"")}" data-b="${esc(path)}" value="${esc(v)}" placeholder="${esc(o.ph||"")}" ${o.cls?`class="${o.cls}"`:""}>`;
-function edRgie(){
-  const m=S.editor.draft,g=m.general,chk=rgieChecks(m);
-  const pieces=m.pieces.map(p=>[p.id,`${p.nom}${p.niveau?" ("+p.niveau+")":""}`]),tabs=m.tableaux.map(t=>[t.id,t.nom||"Tableau"]),ddrs=m.ddr.map(d=>[d.id,`${d.ident||"?"} · ${d.idn||"?"} mA`]);
-  const comps=compList().map(c=>[c.id,`${c.repere} ${clip(c.nom,26)}`]);
-  const nextL=()=>{const used=new Set(m.circuits.map(c=>c.lettre));for(const ch of "ABCDEFGHIJKLMNOPQRSTUVWXYZ")if(!used.has(ch))return ch;return "Z"};
-  const gen=list("schemas").filter(s=>s.rgie);
-  return `<div class="spread"><h2>Dossier RGIE — installation électrique</h2><div class="row">${S.sample?`<button class="btn" data-act="rgieAi">Remplir avec l'IA</button>`:""}<button class="btn primary" data-act="rgieGen">Enregistrer et générer les documents</button></div></div>
-  ${S.rgieNote?`<div class="banner"><b>Remarques de l'IA</b><br>${esc(S.rgieNote)}</div>`:""}
-  <p class="note">Livre 1, section 3.1.2 : le schéma unifilaire et le plan de position sont générés à partir de ce dossier, avec le repérage commun exigé (lettre du circuit + numéro d'ordre, ex. B3). Symboles du tableau 2.23 (IEC 60617).</p>
-  <div class="card section"><h3>Contrôles indicatifs</h3><div class="rows">${chk.map(c=>`<div class="row" style="align-items:flex-start;flex-wrap:nowrap"><span class="pill ${c.lvl==="info"?"neutral":c.lvl}">${c.lvl==="bad"?"Écart":c.lvl==="warn"?"À vérifier":c.lvl==="info"?"Info":"OK"}</span><span>${esc(c.msg)}</span></div>`).join("")}</div><p class="note">Ces contrôles automatiques reprennent quelques règles courantes du Livre 1. Ils ne remplacent pas le contrôle par un organisme agréé.</p></div>
-  ${gen.length?`<div class="card section"><h3>Documents générés</h3><div class="grid">${gen.map(schemaCard).join("")}</div></div>`:""}
-  <div class="card section"><h3>Généralités et cartouche</h3><div class="form">
-   ${fld("Adresse de l'installation","general.adresse",g.adresse,{full:true})}
-   ${fld("Tension nominale Un","general.un",g.un,{t:"select",o:RG_UN})}
-   ${fld("Schéma de liaison à la terre","general.reseau",g.reseau,{t:"select",o:["TT","TN-S","TN-C-S","IT"]})}
-   ${fld("Câble d'entrée du tableau principal","general.cableEntree",g.cableEntree,{ph:"ex. EXVB 2×16 mm²"})}
-   ${fld("Disjoncteur de branchement","general.branchement",g.branchement,{ph:"ex. 2P 40 A"})}
-   ${fld("Compteur","general.compteur",g.compteur,{ph:"ex. compteur numérique (P1)"})}
-   ${fld("Prise de terre — résistance","general.terreR",g.terreR,{t:"number",u:"Ω"})}
-   ${fld("Prise de terre — type","general.terreType",g.terreType,{t:"select",o:["Boucle de terre","Piquet(s) de terre","Ruban / conducteur enterré","Inconnu"]})}
-   ${fld("Liaison équipotentielle principale réalisée","general.equiPrincipale",g.equiPrincipale,{t:"checkbox"})}
-   ${fld("Liaisons équipotentielles supplémentaires","general.equiSupp",g.equiSupp,{ph:"ex. salle de bain"})}
-   ${fld("Responsable de l'exécution — nom","general.respNom",g.respNom)}
-   ${fld("Qualité","general.respQualite",g.respQualite,{t:"select",o:["Propriétaire","Électricien installateur","Entreprise d'électricité"]})}
-   ${fld("N° de TVA (si d'application)","general.respTva",g.respTva)}
-   ${fld("N° de schéma","general.numero",g.numero)}${fld("Révision","general.revision",g.revision)}${fld("Date de révision","general.dateRev",g.dateRev,{t:"date"})}
-   ${fld("Comporte une partie ancienne (avant le 1/10/1981)","general.partieAncienne",g.partieAncienne,{t:"checkbox"})}
-  </div></div>
-  <div class="card section"><div class="hd"><h3>Pièces (plan de position)</h3><button class="btn small" data-act="addRow" data-path="pieces" data-tpl='{"id":"","nom":"","niveau":"Rez-de-chaussée","x":"","y":"","w":"","h":""}'>Ajouter une pièce</button></div>
-   <p class="note">Position et dimensions en mètres (facultatif). Sans dimensions, les pièces sont disposées automatiquement et le plan est marqué « non à l'échelle » ; vous pouvez ensuite les déplacer et les redimensionner dans l'éditeur.</p>
-   ${m.pieces.length?`<div class="tbl-wrap"><table class="t"><thead><tr><th>Pièce</th><th style="width:160px">Niveau</th><th style="width:70px">X (m)</th><th style="width:70px">Y (m)</th><th style="width:80px">Largeur</th><th style="width:80px">Profondeur</th><th style="width:44px"></th></tr></thead><tbody>
-   ${m.pieces.map((p,i)=>`<tr><td>${cell(`pieces.${i}.nom`,p.nom,{al:"Pièce"})}</td><td>${cell(`pieces.${i}.niveau`,p.niveau,{sel:RG_NIV,al:"Niveau"})}</td><td>${cell(`pieces.${i}.x`,p.x,{al:"X"})}</td><td>${cell(`pieces.${i}.y`,p.y,{al:"Y"})}</td><td>${cell(`pieces.${i}.w`,p.w,{al:"Largeur"})}</td><td>${cell(`pieces.${i}.h`,p.h,{al:"Profondeur"})}</td><td><button class="btn small danger" data-act="rmRow" data-path="pieces" data-i="${i}" aria-label="Supprimer">✕</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="note">Aucune pièce.</p>`}</div>
-  <div class="card section"><div class="hd"><h3>Tableaux de répartition</h3><button class="btn small" data-act="addRow" data-path="tableaux" data-tpl='{"id":"","nom":"Tableau divisionnaire","piece":"","alimCircuit":""}'>Ajouter un tableau</button></div>
-   <div class="tbl-wrap"><table class="t" style="min-width:560px"><thead><tr><th>Nom</th><th>Pièce</th><th style="width:160px">Alimenté par le circuit</th><th style="width:44px"></th></tr></thead><tbody>
-   ${m.tableaux.map((t,i)=>`<tr><td>${cell(`tableaux.${i}.nom`,t.nom,{al:"Nom"})}</td><td>${cell(`tableaux.${i}.piece`,t.piece,{sel:pieces,al:"Pièce"})}</td><td>${cell(`tableaux.${i}.alimCircuit`,t.alimCircuit,{ph:i?"ex. K":"— (principal)",al:"Circuit d'alimentation"})}</td><td>${i?`<button class="btn small danger" data-act="rmRow" data-path="tableaux" data-i="${i}" aria-label="Supprimer">✕</button>`:""}</td></tr>`).join("")}</tbody></table></div></div>
-  <div class="card section"><div class="hd"><h3>Dispositifs différentiels</h3><button class="btn small" data-act="addRow" data-path="ddr" data-tpl='{"id":"","ident":"D${m.ddr.length+1}","tableau":"${esc(m.tableaux[0]?.id||"")}","parent":"","idn":"30","type":"A","in":"40","poles":"2"}'>Ajouter un différentiel</button></div>
-   ${m.ddr.length?`<div class="tbl-wrap"><table class="t"><thead><tr><th style="width:80px">Repère</th><th>Tableau</th><th>En aval de</th><th style="width:90px">IΔn (mA)</th><th style="width:80px">Type</th><th style="width:80px">In (A)</th><th style="width:80px">Pôles</th><th style="width:44px"></th></tr></thead><tbody>
-   ${m.ddr.map((d,i)=>`<tr><td>${cell(`ddr.${i}.ident`,d.ident,{al:"Repère",cls:"mono"})}</td><td>${cell(`ddr.${i}.tableau`,d.tableau,{sel:tabs,al:"Tableau"})}</td><td>${cell(`ddr.${i}.parent`,d.parent,{sel:ddrs.filter(x=>x[0]!==d.id),al:"Amont"})}</td><td>${cell(`ddr.${i}.idn`,d.idn,{sel:["30","100","300","500"],al:"IΔn"})}</td><td>${cell(`ddr.${i}.type`,d.type,{sel:["AC","A","F","B"],al:"Type"})}<label class="f check" style="margin-top:4px;font-size:.78rem"><input type="checkbox" data-b="ddr.${i}.s" ${d.s?"checked":""}> retardé (S)</label></td><td>${cell(`ddr.${i}.in`,d.in,{sel:["25","40","63","80"],al:"In"})}</td><td>${cell(`ddr.${i}.poles`,d.poles,{sel:["2","4"],al:"Pôles"})}</td><td><button class="btn small danger" data-act="rmRow" data-path="ddr" data-i="${i}" aria-label="Supprimer">✕</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="note">Commencez par le différentiel de tête (300 mA), puis les 30 mA (salle de bain, machine à laver…).</p>`}</div>
-  <div class="section"><div class="hd"><h3>Circuits</h3><button class="btn small" data-act="addRow" data-path="circuits" data-tpl='${esc(JSON.stringify({id:"",lettre:nextL(),tableau:m.tableaux[0]?.id||"",ddr:"",prot:{type:"disj",courbe:"C",in:"16",poles:"2"},cable:{type:"XVB",cond:"3G",section:"2,5",pose:"Encastré"},usage:"",points:[]}))}'>Ajouter un circuit</button></div>
-   ${m.circuits.map((c,ci)=>`<div class="card section">
-     <div class="hd"><h3><span class="mono">${esc(c.lettre||"?")}</span> — ${esc(c.usage||"Circuit")}</h3><div class="row"><button class="btn small" data-act="moveRow" data-path="circuits" data-i="${ci}" aria-label="Monter">↑</button><button class="btn small danger" data-act="rmRow" data-path="circuits" data-i="${ci}">Supprimer le circuit</button></div></div>
-     <div class="form">
-      ${fld("Lettre","circuits."+ci+".lettre",c.lettre)}${fld("Usage","circuits."+ci+".usage",c.usage,{ph:"ex. Prises cuisine"})}
-      <label class="f"><span>Tableau</span>${cell(`circuits.${ci}.tableau`,c.tableau,{sel:tabs,al:"Tableau"})}</label>
-      <label class="f"><span>Différentiel amont</span>${cell(`circuits.${ci}.ddr`,c.ddr,{sel:ddrs,al:"Différentiel"})}</label>
-      <label class="f"><span>Protection</span>${cell(`circuits.${ci}.prot.type`,c.prot?.type,{sel:[["disj","Disjoncteur"],["fus","Fusible"]],blank:false,al:"Protection"})}</label>
-      <label class="f"><span>Courbe / classe</span>${cell(`circuits.${ci}.prot.courbe`,c.prot?.courbe,{sel:["B","C","D","gG","gL"],al:"Courbe"})}</label>
-      <label class="f"><span>Calibre In (A)</span>${cell(`circuits.${ci}.prot.in`,c.prot?.in,{sel:["6","10","13","16","20","25","32","40"],al:"Calibre"})}</label>
-      <label class="f"><span>Pôles</span>${cell(`circuits.${ci}.prot.poles`,c.prot?.poles,{sel:["1","2","3","4"],al:"Pôles"})}</label>
-      <label class="f"><span>Câble</span>${cell(`circuits.${ci}.cable.type`,c.cable?.type,{sel:RG_CABLES,al:"Câble"})}</label>
-      <label class="f"><span>Conducteurs</span>${cell(`circuits.${ci}.cable.cond`,c.cable?.cond,{sel:RG_COND,al:"Conducteurs"})}</label>
-      <label class="f"><span>Section (mm²)</span>${cell(`circuits.${ci}.cable.section`,c.cable?.section,{sel:RG_SECT,al:"Section"})}</label>
-      <label class="f"><span>Mode de pose</span>${cell(`circuits.${ci}.cable.pose`,c.cable?.pose,{sel:RG_POSE,al:"Pose"})}</label>
-     </div>
-     <div class="hd"><h3>Points <span class="note">(numérotés dans l'ordre de raccordement)</span></h3><button class="btn small" data-act="addRow" data-path="circuits.${ci}.points" data-tpl='{"id":"","kind":"prise_t","nom":"","piece":"","qty":"1","cid":""}'>Ajouter un point</button></div>
-     ${(c.points||[]).length?`<div class="tbl-wrap"><table class="t"><thead><tr><th style="width:60px">Repère</th><th style="width:200px">Type</th><th>Désignation</th><th style="width:170px">Pièce</th><th style="width:60px">Socles</th><th style="width:190px">Composant lié</th><th style="width:84px"></th></tr></thead><tbody>
-     ${c.points.map((p,pi)=>`<tr><td class="mono" style="padding:8px"><b>${esc(rgRef(c,pi))}</b></td><td>${cell(`circuits.${ci}.points.${pi}.kind`,p.kind,{sel:Object.entries(RG_KINDS).map(([k,v])=>[k,v.n]),blank:false,al:"Type"})}</td><td>${cell(`circuits.${ci}.points.${pi}.nom`,p.nom,{ph:"facultatif",al:"Désignation"})}</td><td>${cell(`circuits.${ci}.points.${pi}.piece`,p.piece,{sel:pieces,al:"Pièce"})}</td><td>${RG_KINDS[p.kind]?.sock?cell(`circuits.${ci}.points.${pi}.qty`,p.qty,{sel:["1","2","3","4"],blank:false,al:"Socles"}):""}</td><td>${RG_KINDS[p.kind]?.comp?cell(`circuits.${ci}.points.${pi}.cid`,p.cid,{sel:comps,al:"Composant"}):""}</td><td><button class="btn small" data-act="moveRow" data-path="circuits.${ci}.points" data-i="${pi}" aria-label="Monter">↑</button><button class="btn small danger" data-act="rmRow" data-path="circuits.${ci}.points" data-i="${pi}" aria-label="Supprimer">✕</button></td></tr>`).join("")}</tbody></table></div>`:`<p class="note">Aucun point.</p>`}
-   </div>`).join("")||`<div class="list"><div class="empty">Aucun circuit. Ajoutez-les un par un, ou remplissez le dossier avec l'IA à partir d'une photo du tableau ou d'un ancien schéma.</div></div>`}</div>
-  <div class="editor-actions"><div class="row"><button class="btn primary" data-act="save">Enregistrer</button><button class="btn" data-act="rgieGen">Enregistrer et générer</button></div><span class="note">${m.circuits.length} circuit(s), ${m.circuits.reduce((a,c)=>a+(c.points||[]).length,0)} point(s)</span></div>`;
-}
-
-/* ---------- Génération : composants liés ---------- */
-function rgSyncComps(m){
-  const C=clone(S.data.composants||{}),changed={},used=new Set(Object.values(C).map(c=>c.repere));
-  const rep=code=>{for(let n=1;n<999;n++){const t=`-${code}${n}`;if(!used.has(t)){used.add(t);return t}}return "-"+code};
-  const T=Object.fromEntries(m.tableaux.map(t=>[t.id,t])),P=Object.fromEntries(m.pieces.map(p=>[p.id,p]));
-  const upsert=(cid,base)=>{let id=cid&&C[cid]?cid:null;if(!id){id=uid();C[id]={id,repere:rep(base.code),k:base.k,code:base.code,cat:base.cat||"Électrique",reseaux:["elec"],fichiers:[],createdAt:new Date().toISOString(),nom:base.nom,caracteristiques:base.car||"",localisation:base.loc||""};changed[id]=1;return id}
-    const c=C[id];["nom","caracteristiques","localisation"].forEach(k=>{const v=k==="nom"?base.nom:k==="caracteristiques"?base.car:base.loc;if(v!=null&&v!==""&&base.force?.includes(k)&&c[k]!==v){c[k]=v;changed[id]=1}});return id};
-  m.tableaux.forEach(t=>{t.cid=upsert(t.cid,{code:"CM",k:"tableau",nom:t.nom||"Tableau",loc:P[t.piece]?.nom||"",force:["nom","localisation"]})});
-  m.ddr.forEach(d=>{d.cid=upsert(d.cid,{code:"FB",k:"e_diff",nom:`Différentiel ${d.ident||""}`.trim(),car:rgDdrTxt(d),loc:T[d.tableau]?.nom||"",force:["nom","caracteristiques","localisation"]})});
-  m.circuits.forEach(c=>{c.prot??={};c.prot.cid=upsert(c.prot.cid,{code:c.prot.type==="fus"?"FC":"FC",k:c.prot.type==="fus"?"e_fus":"e_disj",nom:`Protection circuit ${c.lettre}${c.usage?" – "+c.usage:""}`,car:rgProtTxt(c.prot),loc:T[c.tableau]?.nom||"",force:["nom","caracteristiques","localisation"]});
-    (c.points||[]).forEach(p=>{const K=RG_KINDS[p.kind];if(!p.id)p.id=uid();if(K?.comp)p.cid=upsert(p.cid,{code:K.code,k:K.k,nom:p.nom||K.n,loc:P[p.piece]?.nom||"",force:p.cid?[]:["nom"]})})});
-  return{C,changed};
-}
-
-/* ---------- Cartouche et légende ---------- */
-function rgCartouche(m,x,y,w,titre,extra=[]){
-  const g=m.general,S_=[],T_=[];const lines=[
-    [titre,14,true],
-    [`Adresse de l'installation : ${g.adresse||"…"}`,10],
-    [`Un = ${g.un||"…"} · Schéma ${g.reseau||"…"} · Câble d'entrée : ${g.cableEntree||"…"}${g.branchement?" · Branchement : "+g.branchement:""}`,10],
-    [`Responsable de l'exécution des travaux : ${g.respNom||"…"} — ${g.respQualite||"qualité …"}${g.respTva?" — TVA "+g.respTva:""}`,10],
-    [`Schéma n° ${g.numero||"…"} · Révision ${g.revision||"0"}${g.dateRev?" du "+fmtD(g.dateRev):""} · Établi le ${fmtD(today())}`,10],...extra.map(e=>[e,10]),
-    ["Date et signature du responsable :                                   Pour réception et approbation (organisme agréé) :",9]];
-  const h=lines.length*16+50;S_.push({id:uid(),k:"cadre",x:x+w/2,y:y+h/2,rot:0,w,h,label:""});
-  lines.forEach((l,i)=>T_.push({id:uid(),x:x+10,y:y+20+i*16,txt:l[0],size:l[1],bold:!!l[2]}));
-  return{symbols:S_,texts:T_,h};
-}
-function rgLegend(kinds,x,y){const S_=[],T_=[{id:uid(),x,y,txt:"Légende (RGIE tableau 2.23 / IEC 60617)",size:11,bold:true}];
-  [...kinds].forEach((k,i)=>{const yy=y+30+i*42;S_.push({id:uid(),k,x:x+20,y:yy,rot:0,ref:"",lbl:"",leg:1});T_.push({id:uid(),x:x+50,y:yy+4,txt:SYM[k]?.n||k,size:10})});return{symbols:S_,texts:T_}}
-
-/* ---------- Schéma unifilaire ---------- */
-function hangRot(k){return ["e_inter","e_va","e_bp"].includes(k)?180:0}
-function hangPos(k,x,yc){const s={k,x:0,y:0,rot:hangRot(k)},pp=portsOf(s);const top=pp.reduce((a,p)=>p[1]<a[1]?p:a,pp[0]||[0,-20]);return{x:x-top[0],y:yc-top[1],rot:s.rot}}
-function genUnifilaire(m,tab,C){
-  const sy=[],ln=[],tx=[],kinds=new Set(["e_disj","e_diff"]);const SP=96,PX=92;
-  const S_=(o)=>{const s={id:uid(),rot:0,...o};sy.push(s);if(o.k&&!SYM[o.k]?.nc&&o.k!=="cadre")kinds.add(o.k);return s};
-  const L_=(pts,a,b,o={})=>{ln.push({id:uid(),pts,a,b,color:"ink",style:"cable",arrow:false,label:"",...o})};
-  const g=m.general,isMain=!tab.alimCircuit,Pm=Object.fromEntries(m.pieces.map(p=>[p.id,p]));let y=0;
-  // Arrivée
-  if(isMain){L_([[100,y],[100,y+40]],null,null,{arrow:true,label:g.cableEntree?("Entrée "+g.cableEntree):"Réseau de distribution"});
-    const cpt=S_({k:"e_compteur",x:100,y:y+60,ref:"kWh",lbl:g.compteur||"Compteur"});y+=80;
-    if(g.branchement){const br=S_({k:"e_disj",x:100,y:y+40,ref:"",lbl:"Branchement "+g.branchement,el:{type:"disj",in:parseProt(g.branchement).in||""}});L_([[100,y],[100,y+20]],{s:cpt.id,p:1},{s:br.id,p:0});y+=60}
-  }else{tx.push({id:uid(),x:110,y:y+20,txt:`Alimenté par le circuit ${tab.alimCircuit}`,size:10});L_([[100,y],[100,y+40]],null,null,{arrow:true});y+=40}
-  const top=y;y+=30;
-  const ddrs=m.ddr.filter(d=>d.tableau===tab.id),circ=m.circuits.filter(c=>c.tableau===tab.id);
-  const childrenOf=pid=>({d:ddrs.filter(d=>(d.parent||"")===(pid||"")&&(pid||!d.parent||!ddrs.some(x=>x.id===d.parent))),c:circ.filter(c=>(c.ddr||"")===(pid||"")||(!pid&&c.ddr&&!ddrs.some(x=>x.id===c.ddr)))});
-  function drawCircuit(c,xb,yc){
-    const br=S_({k:c.prot?.type==="fus"?"e_fus":"e_disj",x:xb+60,y:yc,rot:270,cid:c.prot?.cid,ref:c.lettre||"?",lbl:rgProtTxt(c.prot),el:{type:c.prot?.type||"disj",courbe:c.prot?.courbe||"",in:c.prot?.in||"",poles:c.prot?.poles||""}});
-    L_([[xb,yc],[xb+40,yc]],null,{s:br.id,p:0});
-    const pts=c.points||[];const xEnd=xb+170+Math.max(0,pts.length-1)*PX+40;
-    L_([[xb+80,yc],[xEnd,yc]],{s:br.id,p:1},null,{cable:{...(c.cable||{})}});
-    tx.push({id:uid(),x:xb+92,y:yc-8,txt:rgCableTxt(c.cable),size:9});
-    tx.push({id:uid(),x:xEnd+10,y:yc+4,txt:c.usage||"",size:10,bold:true});
-    pts.forEach((p,i)=>{const K=RG_KINDS[p.kind]||RG_KINDS.appareil,px=xb+170+i*PX,hp=hangPos(K.k,px,yc);
-      S_({k:"jonction",x:px,y:yc});
-      const q=num(p.qty)>1?`×${num(p.qty)}`:"";
-      S_({k:K.k,x:hp.x,y:hp.y,rot:hp.rot,cid:K.comp?p.cid:undefined,ref:rgRef(c,i),lbl:clip([q,p.nom||(K.comp?(C[p.cid]?.nom||K.n):"")].filter(Boolean).join(" "),20),lp:"b",pt:p.id,el:{usage:RG_USAGE[p.kind]||"appareil",qty:p.qty||"",wet:isWet(Pm[p.piece]?.nom)}})});
-  }
-  function drawBus(pid,xBus,y0){
-    const ch=childrenOf(pid);let yc=y0;const ys=[];
-    ch.c.forEach(c=>{ys.push(yc);drawCircuit(c,xBus,yc);yc+=SP});
-    ch.d.forEach(d=>{ys.push(yc);const dd=S_({k:"e_diff",x:xBus+70,y:yc,rot:270,cid:d.cid,ref:d.ident||"",lbl:rgDdrTxt(d),el:{idn:d.idn||"",type:d.type||"",in:d.in||"",poles:d.poles||"",s:!!d.s}});L_([[xBus,yc],[xBus+50,yc]],null,{s:dd.id,p:0});L_([[xBus+90,yc],[xBus+150,yc]],{s:dd.id,p:1},null);
-      const yEnd=drawBus(d.id,xBus+150,yc);yc=Math.max(yc+SP,yEnd)+16});
-    if(ys.length>1)L_([[xBus,ys[0]],[xBus,ys.at(-1)]],null,null);
-    if(!ys.length){tx.push({id:uid(),x:xBus+10,y:y0+4,txt:"(aucun circuit)",size:9});return y0+SP}
-    return yc;
-  }
-  L_([[100,top],[100,top+30]],null,null);
-  let yEnd=drawBus("",100,top+30);
-  // Terre
-  yEnd+=20;S_({k:"e_terre",x:100,y:yEnd+20});
-  tx.push({id:uid(),x:130,y:yEnd+10,txt:`Prise de terre${g.terreType?" ("+g.terreType.toLowerCase()+")":""} : R = ${g.terreR||"…"} Ω`,size:10,bold:true});
-  tx.push({id:uid(),x:130,y:yEnd+26,txt:`Liaison équipotentielle principale : ${g.equiPrincipale?"oui":"non"}${g.equiSupp?" · supplémentaires : "+g.equiSupp:""}`,size:10});
-  if(g.partieAncienne)tx.push({id:uid(),x:130,y:yEnd+42,txt:"Comporte une partie ancienne (installation antérieure au 1/10/1981), identifiée « partie ancienne ».",size:10});
-  const bb=pidBBox({symbols:sy,lines:ln,texts:tx});
-  const lg=rgLegend(kinds,Math.max(bb.x+bb.w+60,760),top);sy.push(...lg.symbols);tx.push(...lg.texts);
-  const bb2=pidBBox({symbols:sy,lines:ln,texts:tx});
-  const ct=rgCartouche(m,bb2.x,yEnd+70,Math.max(760,bb2.w),`SCHÉMA UNIFILAIRE — ${tab.nom||"Tableau"}`,["Tension et nature du courant : "+(g.un||"…")]);sy.push(...ct.symbols);tx.push(...ct.texts);
-  return{titre:`Schéma unifilaire RGIE — ${tab.nom||"Tableau"}`,type:"unifilaire",terreR:g.terreR||"",reseauId:S.data.reseaux.elec?"elec":"",rgie:{kind:"unifilaire",tableau:tab.id},pid:{symbols:sy,lines:ln,texts:tx}};
-}
-
-/* ---------- Plan de position ---------- */
-const SC_M=50;
-function genPosition(m,niveau,prev,C){
-  const sy=[],tx=[],kinds=new Set();const pcs=m.pieces.filter(p=>(p.niveau||"")===niveau);let auto=false;
-  const geo={};pcs.forEach((p,i)=>{let x=num(p.x),y=num(p.y),w=num(p.w),h=num(p.h);if([x,y,w,h].some(v=>v===null)){auto=true;w=4;h=3.5;x=(i%3)*4;y=Math.floor(i/3)*3.5}geo[p.id]={x0:x*SC_M,y0:y*SC_M,W:w*SC_M,H:h*SC_M}});
-  const prevBy={};(prev?.pid?.symbols||[]).forEach(s=>{if(s.pt)prevBy["p"+s.pt]=s;if(s.pc)prevBy["c"+s.pc]=s;if(s.tb)prevBy["t"+s.tb]=s});
-  pcs.forEach(p=>{const G=geo[p.id],o=prevBy["c"+p.id];sy.push(o?{...o,label:p.nom}:{id:uid(),k:"cadre",x:G.x0+G.W/2,y:G.y0+G.H/2,rot:0,w:G.W,h:G.H,label:p.nom,pc:p.id})});
-  const roomPts={};
-  m.circuits.forEach(c=>(c.points||[]).forEach((p,i)=>{if(!geo[p.piece])return;(roomPts[p.piece]??=[]).push({c,p,i})}));
-  m.tableaux.forEach(t=>{if(!geo[t.piece])return;(roomPts[t.piece]??=[]).push({tab:t})});
-  for(const [pid,arr] of Object.entries(roomPts)){const G=geo[pid];const grp={sock:[],cmd:[],lamp:[],app:[],other:[]};
-    arr.forEach(e=>{if(e.tab){grp.app.push(e);return}const K=RG_KINDS[e.p.kind]||{};(K.sock?grp.sock:K.cmd?grp.cmd:e.p.kind==="lampe"?grp.lamp:K.comp?grp.app:grp.other).push(e)});
-    const place=(e,x,y,rot)=>{if(e.tab){const o=prevBy["t"+e.tab.id];kinds.add("tableau");sy.push(o?{...o,cid:e.tab.cid,ref:"",lbl:e.tab.nom}:{id:uid(),k:"tableau",x,y,rot:0,cid:e.tab.cid,ref:"",lbl:e.tab.nom,tb:e.tab.id});return}
-      const K=RG_KINDS[e.p.kind]||RG_KINDS.appareil,o=prevBy["p"+e.p.id];kinds.add(K.k);const q=num(e.p.qty)>1?`×${num(e.p.qty)}`:"";
-      const base={k:K.k,cid:K.comp?e.p.cid:undefined,ref:rgRef(e.c,e.i),lbl:K.comp?clip(e.p.nom||C[e.p.cid]?.nom||K.n,14):q,pt:e.p.id};
-      sy.push(o?{...o,...base}:{id:uid(),x:snapv(x),y:snapv(y),rot,...base})};
-    grp.sock.forEach((e,k)=>place(e,G.x0+G.W*(k+1)/(grp.sock.length+1),G.y0+G.H-20,180));
-    grp.cmd.forEach((e,k)=>place(e,G.x0+20,G.y0+40+k*34,90));
-    grp.lamp.forEach((e,k)=>place(e,G.x0+G.W/2+(k-(grp.lamp.length-1)/2)*50,G.y0+G.H/2,0));
-    grp.app.forEach((e,k)=>place(e,G.x0+G.W-44,G.y0+30+k*50,0));
-    grp.other.forEach((e,k)=>place(e,G.x0+G.W/2+(k-(grp.other.length-1)/2)*30,G.y0+18,0));
-  }
-  if(!pcs.length)tx.push({id:uid(),x:0,y:0,txt:"Aucune pièce sur ce niveau.",size:12});
-  const bb=pidBBox({symbols:sy,lines:[],texts:tx});
-  const lg=rgLegend(kinds,bb.x+bb.w+60,bb.y);sy.push(...lg.symbols);tx.push(...lg.texts);
-  const bb2=pidBBox({symbols:sy,lines:[],texts:tx});
-  const ct=rgCartouche(m,bb2.x,bb2.y+bb2.h+30,Math.max(760,bb2.w),`PLAN DE POSITION — ${niveau}`,[auto?"Plan non à l'échelle (disposition des pièces indicative).":"Échelle : 1 m = 50 unités du plan.","Chaque point porte la lettre de son circuit et son numéro d'ordre au schéma unifilaire."]);sy.push(...ct.symbols);tx.push(...ct.texts);
-  return{titre:`Plan de position RGIE — ${niveau}`,type:"position",reseauId:S.data.reseaux.elec?"elec":"",rgie:{kind:"position",niveau},pid:{symbols:sy,lines:[],texts:tx}};
-}
-const slug=s=>String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
-async function rgieGenerate(src,openUni){
-  const m=clone(src||S.editor.draft);
-  m.circuits.forEach(c=>(c.points||[]).forEach(p=>{if(!p.id)p.id=uid()}));["tableaux","ddr","circuits","pieces"].forEach(k=>m[k].forEach(o=>{if(!o.id)o.id=uid()}));
-  const{C,changed}=rgSyncComps(m);toast("Génération des documents…",1500);
-  const docs=[];
-  m.tableaux.forEach(t=>docs.push([`rgie-uni-${t.id}`,genUnifilaire(m,t,C)]));
-  const nivs=[...new Set(m.pieces.map(p=>p.niveau||"Rez-de-chaussée"))];
-  nivs.forEach(n=>{const id=`rgie-pos-${slug(n)}`;docs.push([id,genPosition(m,n,S.data.schemas[id],C)])});
-  try{
-    for(const id of Object.keys(changed)){const b=clone(C[id]);delete b.id;b.updatedAt=new Date().toISOString();await S.db.collection("composants").doc(id).set(b)}
-    await S.db.doc("settings/rgie").set({...m,updatedAt:new Date().toISOString()});
-    for(const [id,d] of docs){const prev=S.data.schemas[id];await S.db.collection("schemas").doc(id).set({...d,createdAt:prev?.createdAt||new Date().toISOString(),updatedAt:new Date().toISOString()})}
-    const old=list("schemas").filter(s=>s.rgie&&!docs.some(([id])=>id===s.id));for(const s of old)await S.db.collection("schemas").doc(s.id).delete();
-    S.editor=null;render();toast(`${docs.length} document(s) RGIE générés`,3500);if(openUni){const u=docs.find(([id])=>id.startsWith("rgie-uni-"));if(u)setTimeout(()=>openSchema(u[0],{aiNote:openUni}),200)}
-  }catch(e){toast("Échec de la génération : "+(e.code==="invalid_argument"?"document trop volumineux ou droits insuffisants.":"réessayez."),5000)}
-}
-
-/* ---------- Remplissage par l'IA ---------- */
-function rgiePrompt(desc,nImg,fresh,page){
-  const m=S.editor?.kind==="rgie"?S.editor.draft:rgModel();
-  return `Tu es électricien installateur en Belgique. Tu encodes le dossier d'une installation électrique domestique selon le RGIE Livre 1 (section 3.1.2 : schéma unifilaire et plan de position). Le résultat alimente un générateur automatique de documents.
-
-RÈGLES RGIE À APPLIQUER
-- Chaque circuit élémentaire est identifié par une lettre majuscule (A, B, C…), dans l'ordre des départs du tableau.
-- Chaque point (socle de prise, point lumineux, unité de commande, appareil fixe, source) reçoit un numéro d'ordre dans son circuit, dans l'ordre de raccordement : la liste "points" doit respecter cet ordre (une unité de commande juste avant le ou les points lumineux qu'elle commande).
-- Un socle multiple dans une même boîte = un seul point avec "qty" = nombre de socles.
-- Pour chaque circuit : protection (disjoncteur "disj" avec courbe B/C/D, ou fusible "fus" gG/gL), calibre en A, pôles ; canalisation : type (${RG_CABLES.join(", ")}), conducteurs (${RG_COND.join(", ")}), section en mm² (${RG_SECT.join(", ")}), mode de pose (${RG_POSE.join(", ")}) ; différentiel amont.
-- Différentiels : IΔn en mA (30/100/300), type (AC/A/F/B), In en A, pôles (2/4), "parent" = id du différentiel amont ("" pour un différentiel de tête).
-- Sources (panneaux PV, onduleur, batterie) et appareils fixes sont des points de leur circuit.
-- N'invente pas de valeurs : ce qui est inconnu reste "" et est signalé dans "remarques".
-
-FIDÉLITÉ AU DOCUMENT SOURCE (prioritaire quand une image est jointe)
-- Reproduis l'installation telle qu'elle est dessinée : mêmes tableaux, mêmes différentiels, mêmes lettres de circuits, même ordre.
-- Chaque symbole dessiné sur un circuit devient un point, dans l'ordre exact du dessin, sans en regrouper ni en omettre : prises, points lumineux, interrupteurs, boîtes, et tous les consommateurs (four, taque, micro-ondes, frigo, congélateur, lave-linge, sèche-linge, lave-vaisselle, hotte, chauffe-eau, chaudière, pompe, VMC, volets, sonnette…).
-- Choisis le "kind" le plus précis ; s'il n'existe pas, utilise "appareil".
-- Recopie mot pour mot dans "nom" le libellé écrit à côté du symbole (ex. "Frigo", "Four", "Hotte", "Prise TV"), et dans "usage" l'intitulé du circuit tel qu'il figure sur le schéma.
-- Recopie les caractéristiques telles qu'écrites (calibres, courbes, sensibilités, types, sections, nombre de socles "x2", etc.).
-- Dans "controle", indique pour chaque lettre de circuit le nombre de symboles que tu vois sur le document, pour vérification.
-
-TYPES DE POINTS ("kind")
-${Object.entries(RG_KINDS).map(([k,v])=>`${k} = ${v.n}`).join("\n")}
-
-PIÈCES EXISTANTES (id | nom | niveau) — réutilise ces id ; tu peux en ajouter (niveaux : ${RG_NIV.join(", ")})
-${m.pieces.map(p=>`${p.id} | ${p.nom} | ${p.niveau}`).join("\n")||"aucune"}
-
-TABLEAUX EXISTANTS (id | nom)
-${m.tableaux.map(t=>`${t.id} | ${t.nom}`).join("\n")}
-
-COMPOSANTS EXISTANTS (id | repère | nom) — pour un appareil fixe ou une source déjà connu, mets son id dans "cid"
-${(fresh?compList().filter(c=>!/^-?(Q|F|W|X|B|K|T)/.test(c.repere||"")).slice(0,40):compList()).map(c=>`${c.id} | ${c.repere} | ${c.nom}`).join("\n")}
-
-${fresh?"Le document joint remplace intégralement les circuits et différentiels : ne reprends pas les données actuelles.":`DONNÉES ACTUELLES DU DOSSIER (à compléter ou corriger, ne pas perdre d'information)
-${JSON.stringify({general:m.general,ddr:m.ddr,circuits:m.circuits})}`}
-
-DEMANDE
-${desc||"(pas de description)"}
-${page?`IMAGE JOINTE = PAGE ${page.i} SUR ${page.n} DU DOCUMENT. Si cette page ne contient ni schéma unifilaire ni liste de circuits (page de texte, procès-verbal, plan sans circuits), renvoie "circuits":[] et "ddr":[] et résume-la en une phrase dans "remarques".${rgPageCtx(page.M)}\n`:""}${nImg?`${nImg} image(s) jointe(s) : photo du tableau électrique, d'un ancien schéma unifilaire ou d'un plan. Relève fidèlement repères, calibres, courbes, différentiels, sections et circuits lisibles ; signale l'illisible dans "remarques".`:""}
-
-RÉPONSE : uniquement un objet JSON complet (il remplace le dossier) :
-{"general":{"adresse":"","un":"${RG_UN[0]}","reseau":"TT","cableEntree":"","branchement":"","compteur":"","terreR":"","terreType":"","equiPrincipale":true,"equiSupp":"","respNom":"","respQualite":"","respTva":"","numero":"1","revision":"0","dateRev":"","partieAncienne":false},
-"tableaux":[{"id":"…","nom":"Tableau principal","piece":"<id pièce>","alimCircuit":""}],
-"ddr":[{"id":"d1","ident":"D1","tableau":"<id tableau>","parent":"","idn":"300","type":"A","in":"40","poles":"2"}],
-"circuits":[{"id":"c1","lettre":"A","tableau":"<id tableau>","ddr":"d1","prot":{"type":"disj","courbe":"C","in":"16","poles":"2"},"cable":{"type":"XVB","cond":"3G","section":"2,5","pose":"Encastré"},"usage":"Prises cuisine","points":[{"kind":"prise_t","nom":"","piece":"<id pièce>","qty":"2","cid":""}]}],
-"pieces":[{"id":"…","nom":"Cuisine","niveau":"Rez-de-chaussée","x":"","y":"","w":"","h":""}],
-"controle":{"A":3},
-"remarques":"hypothèses et éléments à vérifier, 1 à 4 phrases"}
-Tous les nombres sous forme de texte ; sections avec virgule décimale ("2,5").`+AI_FMT+(AI.compact?`\nCONTRAINTE DE TAILLE (impérative) : désignations de 25 caractères maximum, "nom" des points vide sauf appareils. Si le tableau compte plus de 20 circuits, encode les 20 premiers et liste le reste dans "remarques".`:"");
-}
-function rgieApplyAi(r,m=S.editor.draft){
-  const str=v=>v==null?"":String(v);
-  if(r.general&&typeof r.general==="object")Object.entries(r.general).forEach(([k,v])=>{if(v!==""&&v!=null)m.general[k]=typeof v==="boolean"?v:str(v)});
-  const fix=(arr,keys)=>Array.isArray(arr)?arr.map(o=>{const x={id:str(o.id)||uid()};keys.forEach(k=>x[k]=typeof o[k]==="object"&&o[k]!==null?o[k]:str(o[k]));return x}):null;
-  const pcs=fix(r.pieces,["nom","niveau","x","y","w","h"]);if(pcs&&pcs.length)m.pieces=pcs;
-  const tabs=fix(r.tableaux,["nom","piece","alimCircuit"]);if(tabs&&tabs.length){tabs.forEach(t=>{const old=m.tableaux.find(o=>o.id===t.id);if(old?.cid)t.cid=old.cid});m.tableaux=tabs}
-  const dd=fix(r.ddr,["ident","tableau","parent","idn","type","in","poles"]);if(dd){dd.forEach(d=>{const old=m.ddr.find(o=>o.id===d.id);if(old?.cid)d.cid=old.cid});m.ddr=dd}
-  if(Array.isArray(r.circuits)){m.circuits=r.circuits.map(c=>{const old=m.circuits.find(o=>o.id===c.id);return{id:str(c.id)||uid(),lettre:str(c.lettre).toUpperCase().slice(0,2),tableau:str(c.tableau)||m.tableaux[0]?.id||"",ddr:str(c.ddr),usage:str(c.usage),
-    prot:{type:c.prot?.type==="fus"?"fus":"disj",courbe:str(c.prot?.courbe),in:str(c.prot?.in),poles:str(c.prot?.poles),cid:old?.prot?.cid},cable:{type:str(c.cable?.type),cond:str(c.cable?.cond),section:str(c.cable?.section).replace(".",","),pose:str(c.cable?.pose)},
-    points:(Array.isArray(c.points)?c.points:[]).map(p=>({id:uid(),kind:RG_KINDS[p.kind]?p.kind:"appareil",nom:str(p.nom),piece:str(p.piece),qty:str(p.qty||"1"),cid:S.data.composants[p.cid]?p.cid:""}))}})}
-  const ids=new Set(m.pieces.map(p=>p.id));m.circuits.forEach(c=>c.points.forEach(p=>{if(p.piece&&!ids.has(p.piece)){const f=m.pieces.find(x=>x.nom.toLowerCase()===p.piece.toLowerCase());p.piece=f?f.id:""}}));
-  const chk=[];if(r.controle&&typeof r.controle==="object")Object.entries(r.controle).forEach(([L,n])=>{const c=m.circuits.find(x=>x.lettre===String(L).toUpperCase());const got=c?c.points.length:0;if(num(n)!==null&&num(n)!==got)chk.push(`circuit ${L} : ${n} symbole(s) lus, ${got} encodé(s)`)});
-  return [str(r.remarques),chk.length?"Écarts de comptage à vérifier : "+chk.join(" ; ")+".":""].filter(Boolean).join(" ");
-}
-
-/* ====================== Règles RGIE (Livre 1, installations domestiques) ====================== */
-const USAGES=[["prise","Socle(s) de prise"],["eclairage","Éclairage"],["commande","Commande (interrupteur)"],["lavelinge","Lave-linge"],["sechelinge","Sèche-linge"],["lavevaisselle","Lave-vaisselle"],["cuisson","Cuisson (four, taque, cuisinière)"],["chauffage","Chauffage électrique"],["chauffage_sol","Chauffage par le sol"],["ve","Borne de charge"],["appareil","Autre appareil fixe"],["source","Source (PV, batterie)"],["tableau","Tableau divisionnaire"],["boite","Boîte de connexion"],["data","Prise data / TV"]];
-const USG=Object.fromEntries(USAGES);
-const NEED30=new Set(["prise","eclairage","lavelinge","sechelinge","lavevaisselle"]),DEDIC=new Set(["lavelinge","sechelinge","lavevaisselle","cuisson"]),FIXED=new Set(["chauffage","cuisson","appareil","ve","chauffage_sol"]),NEUTRAL=new Set(["commande","boite","data"]);
-const SECT_TBL={"1,5":[10,16],"2,5":[16,20],"4":[20,25],"6":[32,40],"10":[50,63],"16":[63,80],"25":[80,100],"35":[100,125]};
-const normSect=s=>{if(s==null||s==="")return "";const n=num(s);return n===null?"":String(n).replace(".",",")};
-const KIND_USAGE={e_four:"cuisson",e_cuisson:"cuisson",e_lavelinge:"lavelinge",e_sechelinge:"sechelinge",e_lavevaisselle:"lavevaisselle",e_frigo:"appareil",e_congel:"appareil",e_boiler:"appareil",e_ventil:"appareil",e_volet:"appareil",e_sonnette:"appareil",e_data:"data",e_prise:"prise",e_prise_t:"prise",e_lampe:"eclairage",e_inter:"commande",e_va:"commande",e_bp:"commande",e_boite:"boite",e_chauff:"chauffage",e_moteur:"appareil",equipement:"appareil",chaudiere:"appareil",radiateur:"chauffage",e_pv:"source",e_batt:"source",tableau:"tableau"};
-const PASS=new Set(["e_disj","e_diff","e_sect","e_fus","e_contact","e_relay","e_compteur","e_transfo","e_ond","module","disjoncteur"]);
-const isWet=t=>/bain|douche|salle d'eau/i.test(String(t||""));
-
-/* Moteur commun. A = {terreR, ddrs:[{key,idn,type,in,s,parent,sid,label}], circuits:[{key,label,ddr,prot:{type,in},cable:{section},points:[{usage,wet,qty,sid,ref}],sid,upIn,upLabel}], extra:[issues]} */
-function rgieRules(A){
-  const out=[...(A.extra||[])],add=(lvl,msg,sid,ref)=>out.push({lvl,msg,sid,ref});
-  const D=Object.fromEntries(A.ddrs.map(d=>[d.key,d])),R=num(A.terreR),highR=R!==null&&R>30;
-  if(R===null)add("info","Résistance de la prise de terre inconnue : règles appliquées pour RE ≤ 30 Ω.");
-  else if(highR)add("warn",`Prise de terre RE = ${R} Ω (> 30 Ω) : exigences renforcées sur les différentiels.`,null,"4.2.4.3");
-  const heads=A.ddrs.filter(d=>!d.parent||!D[d.parent]);
-  if(!A.ddrs.length)add("bad","Aucun dispositif différentiel : un différentiel de 300 mA au plus est requis à l'origine de l'installation.",null,"4.2.4.3");
-  if(heads.length>1)add("warn",`${heads.length} différentiels en tête : un seul différentiel de tête est attendu à l'origine de l'installation.`,heads[1].sid);
-  heads.forEach(h=>{const v=num(h.idn);if(v===null)add("warn",`Différentiel ${h.label} : sensibilité IΔn non renseignée.`,h.sid);else if(v>300)add("bad",`Différentiel de tête ${h.label} : IΔn ${v} mA > 300 mA.`,h.sid,"4.2.4.3")});
-  A.ddrs.forEach(d=>{if(String(d.type||"").toUpperCase()==="AC")add("warn",`Différentiel ${d.label} : le type AC n'est plus admis depuis la réforme de 2023 (utiliser au moins le type A).`,d.sid,"4.2.4.3");
-    const p=D[d.parent];if(!p)return;const vi=num(d.idn),vp=num(p.idn);
-    if(vi!==null&&vp!==null){if(vi>=vp)add("bad",`Sélectivité : ${d.label} (${vi} mA) n'est pas plus sensible que son amont ${p.label} (${vp} mA).`,d.sid);else if(vp<3*vi&&!p.s)add("warn",`Sélectivité différentielle non garantie entre ${p.label} (${vp} mA) et ${d.label} (${vi} mA) : rapport < 3 et amont non retardé (type S).`,d.sid)}
-    if(vi!==null&&vi<=30&&D[p.parent])add("warn",`Différentiel ${d.label} (${vi} mA) : doit être placé immédiatement en aval du différentiel de tête.`,d.sid,"4.2.4.3");
-    if(vi!==null&&vi<=100&&vi>30&&D[p.parent])add("warn",`Différentiel ${d.label} (${vi} mA) : doit être placé immédiatement en aval du différentiel de tête.`,d.sid,"4.2.4.3")});
-  const chainMin=key=>{let d=D[key],m=Infinity;while(d){const v=num(d.idn);if(v!==null)m=Math.min(m,v);d=D[d.parent]}return m};
-  const perDdr={};
-  A.circuits.forEach(c=>{const L=c.label||"?",pts=c.points||[],us=pts.map(p=>p.usage);
-    if(c.ddr)(perDdr[c.ddr]??=[]).push(c);else add("bad",`Circuit ${L} : aucun différentiel en amont.`,c.sid,"4.2.4.3");
-    const inn=num(c.prot?.in),sec=normSect(c.cable?.section),fus=c.prot?.type==="fus";
-    if(inn===null)add("warn",`Circuit ${L} : calibre de la protection non renseigné.`,c.sid);
-    if(!sec)add("warn",`Circuit ${L} : section des conducteurs non renseignée.`,c.sid);
-    if(inn!==null&&sec&&SECT_TBL[sec]){const mx=SECT_TBL[sec][fus?0:1];if(inn>mx)add("bad",`Circuit ${L} : ${fus?"fusible":"disjoncteur"} ${inn} A trop élevé pour ${sec} mm² (maximum ${mx} A).`,c.sid,"tableau 4.11")}
-    const socks=pts.filter(p=>p.usage==="prise").length;
-    if(socks>8)add("bad",`Circuit ${L} : ${socks} socles de prise (maximum 8 socles simples ou multiples par circuit).`,c.sid);
-    if(socks&&sec==="1,5")add("bad",`Circuit ${L} : socles de prise en 1,5 mm² (2,5 mm² minimum ; 1,5 mm² réservé aux circuits d'éclairage).`,c.sid);
-    const ded=us.filter(u=>DEDIC.has(u));if(ded.length&&pts.filter(p=>!NEUTRAL.has(p.usage)).length>1)add("bad",`Circuit ${L} : ${USG[ded[0]].toLowerCase()} sur un circuit non exclusivement dédié.`,c.sid,"5.2.1.2");
-    const min=chainMin(c.ddr),wet=pts.some(p=>p.wet);
-    const need30=us.filter(u=>NEED30.has(u));
-    if((wet||need30.length)&&min>30)add("bad",`Circuit ${L} : ${wet?"local avec baignoire/douche":USG[need30[0]].toLowerCase()} sans différentiel 30 mA en amont${need30.includes("eclairage")||need30.includes("prise")?" (exigé pour les prises et l'éclairage depuis le 1/6/2023)":""}.`,c.sid,"4.2.4.3");
-    if(us.includes("chauffage_sol")&&min>100)add("bad",`Circuit ${L} : chauffage par le sol sans différentiel ≤ 100 mA.`,c.sid);
-    if(highR&&us.some(u=>FIXED.has(u))&&min>100)add("bad",`Circuit ${L} : avec RE > 30 Ω, les appareils fixes exigent un différentiel ≤ 100 mA.`,c.sid,"4.2.4.3");
-    const dd=D[c.ddr];if(dd&&num(dd.in)!==null&&inn!==null&&inn>num(dd.in))add("bad",`Circuit ${L} : disjoncteur ${inn} A supérieur au calibre du différentiel ${dd.label} (${dd.in} A).`,c.sid);
-    if(c.upIn!=null&&inn!==null&&inn>=c.upIn)add("warn",`Sélectivité : protection du circuit ${L} (${inn} A) ≥ protection amont ${c.upLabel||""} (${c.upIn} A).`,c.sid);
-    if(!pts.length)add("info",`Circuit ${L} : aucun point raccordé.`,c.sid)});
-  Object.entries(perDdr).forEach(([k,cs])=>{const d=D[k];if(!d)return;const v=num(d.idn);if(v===null||v>30)return;
-    if(cs.length>8)add("bad",`Différentiel ${d.label} : ${cs.length} circuits terminaux (maximum 8 par différentiel 30 mA).`,d.sid,"4.2.4.3");
-    if(highR){const n=cs.reduce((a,c)=>a+(c.points||[]).filter(p=>p.usage==="prise"||FIXED.has(p.usage)).length,0);if(n>16)add("bad",`Différentiel ${d.label} : ${n} socles/appareils fixes (maximum 16 avec RE > 30 Ω).`,d.sid,"4.2.4.3")}});
-  if(highR){const n30=A.ddrs.filter(d=>num(d.idn)!==null&&num(d.idn)<=30&&heads.some(h=>h.key===d.parent)).length;if(n30<2)add("bad",`Avec RE > 30 Ω, au moins deux différentiels 30 mA sont requis immédiatement en aval du différentiel de tête (${n30} trouvé).`,null,"4.2.4.3")}
-  return out;
-}
-const issueRank={bad:0,warn:1,info:2,ok:3};
-
-/* Adaptateur : dossier RGIE */
-const RG_USAGE={four:"cuisson",micro:"appareil",frigo:"appareil",congel:"appareil",boiler:"appareil",hotte:"appareil",vmc:"appareil",volet:"appareil",sonnette:"appareil",chaudiere:"appareil",pompe:"appareil",data:"data",prise_t:"prise",prise:"prise",lampe:"eclairage",inter:"commande",va:"commande",bp:"commande",boite:"boite",chauff:"chauffage",chauff_sol:"chauffage_sol",moteur:"appareil",appareil:"appareil",lave_linge:"lavelinge",seche_linge:"sechelinge",lave_vaisselle:"lavevaisselle",cuisson:"cuisson",ve:"ve",pv:"source",ond:"source",batt:"source",tableau:"tableau"};
-function rgieModelToA(m){const P=Object.fromEntries((m.pieces||[]).map(p=>[p.id,p]));
-  return{terreR:m.general?.terreR,ddrs:(m.ddr||[]).map(d=>({key:d.id,idn:d.idn,type:d.type,in:d.in,s:!!d.s,parent:d.parent||null,label:d.ident||"?"})),
-    circuits:(m.circuits||[]).map(c=>({key:c.id,label:c.lettre,ddr:c.ddr||null,prot:{type:c.prot?.type,in:c.prot?.in},cable:{section:c.cable?.section},points:(c.points||[]).map((p,i)=>({usage:RG_USAGE[p.kind]||"appareil",wet:isWet(P[p.piece]?.nom),qty:p.qty,ref:rgRef(c,i)}))}))}}
-
-/* Adaptateur : graphe d'un schéma unifilaire dessiné */
-const parseProt=t=>{t=String(t||"");const o={};if(/fus|gG|gL/i.test(t))o.type="fus";const m=t.match(/\b([BCDK])\s?(\d{1,3})\s?A\b/);if(m){o.courbe=m[1];o.in=m[2]}else{const n=t.replace(/\d+\s?mA/gi,"").match(/(\d{1,3})\s?A\b/);if(n)o.in=n[1]}return o};
-const parseDdr=t=>{t=String(t||"");const o={};const a=t.match(/(\d{1,4})\s?mA/i);if(a)o.idn=a[1];const b=t.match(/type\s?(AC|A|F|B)\b/i);if(b)o.type=b[1].toUpperCase();const c=t.replace(/\d+\s?mA/gi,"").match(/(\d{2,3})\s?A\b/);if(c)o.in=c[1];if(/\bS\b|retard/i.test(t))o.s=true;return o};
-const parseCable=t=>{t=String(t||"");const m=t.match(/(\d)\s?[GgXx×]\s?(\d+(?:[.,]\d+)?)/);return m?{section:m[2].replace(".",","),cond:m[1]+"G"}:{}};
-function elecOf(sy,C){const c=sy.cid?C[sy.cid]:null,base={...(c?.elec||{})};const kind=symRole(sy,C);
-  if(kind==="ddr"){const p=parseDdr([c?.caracteristiques,sy.lbl].join(" "));for(const k in p)base[k]??=p[k]}
-  if(kind==="prot"){const p=parseProt([c?.caracteristiques,sy.lbl].join(" "));for(const k in p)base[k]??=p[k];if(sy.k==="e_fus")base.type="fus"}
-  return{...base,...(sy.el||{})}}
-function symRole(sy,C){const c=sy.cid?C[sy.cid]:null,code=c?.code;if(sy.k==="e_diff"||code==="FB")return "ddr";if(["e_disj","e_fus","disjoncteur"].includes(sy.k)||(sy.k==="module"&&["FC","QA"].includes(code)))return "prot";if(sy.k==="e_compteur")return "meter";if(PASS.has(sy.k))return "pass";if(SYM[sy.k]?.nc||sy.k==="cadre")return "none";return "point"}
-function onSeg(p,a,b){const e=1.5;if(Math.abs(a[0]-b[0])<e)return Math.abs(p[0]-a[0])<e&&p[1]>=Math.min(a[1],b[1])-e&&p[1]<=Math.max(a[1],b[1])+e;if(Math.abs(a[1]-b[1])<e)return Math.abs(p[1]-a[1])<e&&p[0]>=Math.min(a[0],b[0])-e&&p[0]<=Math.max(a[0],b[0])+e;return false}
-function schemaToA(pid,C,terreR){
-  const par={},f=x=>{while(par[x]!==x){par[x]=par[par[x]];x=par[x]}return x},u=(a,b)=>{par[a]??=a;par[b]??=b;const ra=f(a),rb=f(b);if(ra!==rb)par[ra]=rb},k=(x)=>(par[x]??=x,x);
-  const syms=(pid.symbols||[]).filter(s=>SYM[s.k]&&s.k!=="cadre"&&!s.leg),lines=pid.lines||[],R={};
-  syms.forEach(s=>{R[s.id]=symRole(s,C);portsOf(s).forEach((p,i)=>k(`P:${s.id}:${i}`));if(s.k==="jonction"||s.k==="e_borne")portsOf(s).forEach((p,i)=>i&&u(`P:${s.id}:0`,`P:${s.id}:${i}`))});
-  const segs=lines.map(l=>{k("L:"+l.id);if(l.a)u("L:"+l.id,`P:${l.a.s}:${l.a.p}`);if(l.b)u("L:"+l.id,`P:${l.b.s}:${l.b.p}`);return{l,pts:routePts(l,pid),ends:[endPts(l,pid)[0],endPts(l,pid).at(-1)]}});
-  const allPorts=[];syms.forEach(s=>portsOf(s).forEach((p,i)=>allPorts.push({key:`P:${s.id}:${i}`,p})));
-  segs.forEach(S1=>{S1.ends.forEach(e=>{segs.forEach(S2=>{if(S2===S1)return;for(let i=1;i<S2.pts.length;i++)if(onSeg(e,S2.pts[i-1],S2.pts[i])){u("L:"+S1.l.id,"L:"+S2.l.id);break}});allPorts.forEach(P=>{if(Math.abs(P.p[0]-e[0])<1.5&&Math.abs(P.p[1]-e[1])<1.5)u("L:"+S1.l.id,P.key)})});
-    allPorts.forEach(P=>{for(let i=1;i<S1.pts.length;i++)if(onSeg(P.p,S1.pts[i-1],S1.pts[i])){u("L:"+S1.l.id,P.key);break}})});
-  const net=(sid,i)=>f(`P:${sid}:${i}`),devs=syms.filter(s=>["ddr","prot","meter","pass"].includes(R[s.id])&&portsOf(s).length>=2),pts=syms.filter(s=>R[s.id]==="point");
-  const feeder=n=>devs.find(d=>net(d.id,1)===n);
-  const up=(n,role)=>{let seen=new Set(),d=feeder(n);while(d&&!seen.has(d.id)){seen.add(d.id);if(!role||R[d.id]===role)return d;d=feeder(net(d.id,0))}return null};
-  const upFrom=(d,role)=>up(net(d.id,0),role);
-  const info=s=>symInfo(s,C);
-  const extra=[];
-  const ddrs=devs.filter(d=>R[d.id]==="ddr").map(d=>{const e=elecOf(d,C),p=upFrom(d,"ddr");return{key:d.id,sid:d.id,idn:e.idn,type:e.type,in:e.in,s:!!e.s,parent:p?.id||null,label:info(d).tag||"différentiel"}});
-  const prots=devs.filter(d=>R[d.id]==="prot");const cmap={};
-  const cableOf=n=>{for(const S1 of segs)if(f("L:"+S1.l.id)===n){if(S1.l.cable?.section)return S1.l.cable;const pc=parseCable(S1.l.label);if(pc.section)return pc}
-    for(const t of pid.texts||[])for(const S1 of segs)if(f("L:"+S1.l.id)===n&&S1.pts.some((p,i)=>i&&Math.abs(t.y-(p[1]-8))<6&&t.x>=Math.min(S1.pts[i-1][0],p[0])-4&&t.x<=Math.max(S1.pts[i-1][0],p[0]))){const pc=parseCable(t.txt);if(pc.section)return pc}return{}};
-  prots.forEach(p=>{const e=elecOf(p,C),uP=upFrom(p,"prot"),ue=uP?elecOf(uP,C):null,dd=upFrom(p,"ddr");
-    cmap[p.id]={key:p.id,sid:p.id,label:info(p).tag||"?",ddr:dd?.id||null,prot:{type:e.type||(p.k==="e_fus"?"fus":"disj"),in:e.in},cable:cableOf(net(p.id,1)),points:[],upIn:ue?num(ue.in):null,upLabel:uP?info(uP).tag:""}});
-  pts.forEach(s=>{const ports=portsOf(s);if(!ports.length)return;const n=net(s.id,0),connected=Object.keys(par).some(x=>x.startsWith("L:")&&f(x)===n);
-    if(!connected){extra.push({lvl:"warn",msg:`${info(s).tag||SYM[s.k].n} : non raccordé.`,sid:s.id});return}
-    const p=up(n,"prot"),e=elecOf(s,C),usage=e.usage||KIND_USAGE[s.k]||"appareil";
-    if(!p){if(!["source","tableau","boite"].includes(usage))extra.push({lvl:"bad",msg:`${info(s).tag||SYM[s.k].n} : aucun dispositif de protection contre les surintensités en amont.`,sid:s.id});return}
-    if(usage==="tableau"){const cc=cmap[p.id];return}
-    cmap[p.id].points.push({usage,wet:!!e.wet||isWet(info(s).comp?.localisation)||isWet(info(s).label),qty:e.qty,sid:s.id,ref:info(s).tag})});
-  const subFeeders=new Set(prots.filter(p=>prots.some(q=>q!==p&&upFrom(q,"prot")?.id===p.id)).map(p=>p.id));
-  const circuits=Object.values(cmap).filter(c=>!subFeeders.has(c.key)||c.points.length);
-  return{terreR,ddrs,circuits,extra};
-}
-function issuesHtml(arr,compact){if(!arr||!arr.length)return compact?"":`<p class="note">Aucun résultat.</p>`;
-  return `<div class="rows" style="gap:6px">${arr.map(i=>`<${i.sid&&!compact?'button data-pa="selIssue" data-v="'+esc(i.sid)+'"':"div"} class="row" style="flex-wrap:nowrap;align-items:flex-start;gap:6px;text-align:left;background:none;border:0;padding:0;font:inherit;color:inherit;${i.sid&&!compact?"cursor:pointer":""}"><span class="pill ${i.lvl==="info"?"neutral":i.lvl}" style="flex:none">${i.lvl==="bad"?"Écart":i.lvl==="warn"?"⚠":i.lvl==="info"?"Info":"OK"}</span><span style="font-size:.82rem">${esc(i.msg)}${i.ref?` <span class="muted">(${esc(i.ref)})</span>`:""}</span></${i.sid&&!compact?"button":"div"}>`).join("")}</div>`}
-const selP=(l,k,v,arr,attr="pel")=>`<label class="f" style="flex:1"><span>${esc(l)}</span><select data-${attr}="${k}">${opt(arr,v)}</select></label>`;
-function elecFields(o){const t=P.doc.type;if(!["unifilaire","tableau","position"].includes(t))return "";const role=symRole(o,P.comps),e=elecOf(o,P.comps);
-  if(role==="ddr")return `<div class="section"><h3>Paramètres RGIE</h3><div class="row" style="flex-wrap:nowrap">${selP("IΔn (mA)","idn",e.idn,["10","30","100","300","500"])}${selP("Type","type",e.type,["AC","A","F","B"])}</div><div class="row" style="flex-wrap:nowrap">${selP("In (A)","in",e.in,["25","40","63","80","100"])}${selP("Pôles","poles",e.poles,["2","4"])}</div><label class="f check"><input type="checkbox" data-pel="s" ${e.s?"checked":""}> Retardé / sélectif (S)</label></div>`;
-  if(role==="prot")return `<div class="section"><h3>Paramètres RGIE</h3><div class="row" style="flex-wrap:nowrap">${selP("Protection","type",e.type||"disj",[["disj","Disjoncteur"],["fus","Fusible"]])}${selP("Courbe","courbe",e.courbe,["B","C","D","gG","gL"])}</div><div class="row" style="flex-wrap:nowrap">${selP("In (A)","in",e.in,["2","6","10","13","16","20","25","32","40","50","63"])}${selP("Pôles","poles",e.poles,["1","2","3","4"])}</div></div>`;
-  if(role==="point")return `<div class="section"><h3>Paramètres RGIE</h3>${selP("Usage","usage",e.usage||KIND_USAGE[o.k]||"appareil",USAGES)}<div class="row" style="flex-wrap:nowrap">${(e.usage||KIND_USAGE[o.k])==="prise"?selP("Socles","qty",e.qty||"1",["1","2","3","4"]):""}<label class="f check" style="flex:1"><input type="checkbox" data-pel="wet" ${e.wet?"checked":""}> Local avec baignoire / douche</label></div></div>`;
-  return ""}
-function schemaRgieCheck(){
-  const d=P.doc,t=d.type;if(t!=="unifilaire"&&t!=="position")return null;
-  if(t==="position"){const refs=new Set();list("schemas").filter(s=>s.type==="unifilaire").forEach(s=>(s.pid?.symbols||[]).forEach(y=>{const r=symInfo(y,S.data.composants).tag;if(r)refs.add(r)}));
-    const out=[];pid().symbols.forEach(y=>{if(y.k==="cadre"||SYM[y.k]?.nc||y.leg)return;const r=symInfo(y,P.comps).tag;if(!r){if(["e_prise","e_prise_t","e_lampe","e_inter","e_va","e_bp"].includes(y.k))out.push({lvl:"bad",msg:`${SYM[y.k].n} sans repère (lettre du circuit + numéro).`,sid:y.id})}else if(/^[A-Z]{1,2}\d+$/.test(r)&&!refs.has(r))out.push({lvl:"warn",msg:`${r} : absent des schémas unifilaires (concordance des repères).`,sid:y.id})});
-    if(!out.length)out.push({lvl:"ok",msg:"Repères concordants avec les schémas unifilaires."});return out}
-  const A=schemaToA(pid(),P.comps,d.terreR??S.rgie?.general?.terreR);const out=rgieRules(A);
-  if(!out.some(o=>o.lvl==="bad"||o.lvl==="warn"))out.push({lvl:"ok",msg:`Aucun écart détecté (${A.circuits.length} circuit(s), ${A.ddrs.length} différentiel(s)).`});
-  return out.sort((a,b)=>issueRank[a.lvl]-issueRank[b.lvl]);
-}
 
 /* ====================== Projets (travaux planifiés) ====================== */
 const PSTATUTS=["Idée","À l'étude","Devis en cours","Planifié","En cours","Terminé","Abandonné"];
@@ -1988,9 +810,6 @@ function edProjet(){
   ${(d.calculs||[]).map((c,i)=>calcCard(c,i,d)).join("")}
   <div class="card section"><div class="hd"><h3>Liens</h3><button class="btn small" data-act="addRow" data-path="liens" data-tpl='{"titre":"","url":""}'>Ajouter un lien</button></div>
    ${(d.liens||[]).map((l,i)=>`<div class="row" style="flex-wrap:nowrap;padding:4px 0"><input style="flex:1" aria-label="Titre" placeholder="Titre (fiche produit, article, prime…)" data-b="liens.${i}.titre" value="${esc(l.titre)}"><input style="flex:1.4" aria-label="Adresse" placeholder="https://…" data-b="liens.${i}.url" value="${esc(l.url)}">${/^https?:\/\//.test(l.url||"")?`<a class="btn small" href="${esc(l.url)}" target="_blank" rel="noopener">Ouvrir</a>`:""}<button class="btn small danger" data-act="rmRow" data-path="liens" data-i="${i}" aria-label="Supprimer">✕</button></div>`).join("")||`<p class="note">Fiches produits, primes, articles, conversations Claude…</p>`}</div>
-  <div class="card section"><h3>Composants concernés</h3>
-   <div class="row">${(d.composants||[]).map(cid=>{const c=S.data.composants[cid];return c?`<span class="tag" style="display:inline-flex;gap:6px;align-items:center;padding:4px 8px">${esc(c.repere)} ${esc(clip(c.nom,30))}<button class="btn small danger" style="min-height:22px;padding:0 6px" data-act="rmComp" data-id="${esc(cid)}" aria-label="Retirer">✕</button></span>`:""}).join("")||`<span class="note">Aucun composant lié.</span>`}</div>
-   <label class="f" for="f_addcomp"><span>Lier un composant</span><select id="f_addcomp" data-addcomp="1"><option value="">Choisir…</option>${compList().filter(c=>!(d.composants||[]).includes(c.id)).map(c=>`<option value="${esc(c.id)}">${esc((c.repere||"")+" · "+(c.nom||""))}</option>`).join("")}</select></label></div>
   <div class="card">${attachments("fichiers",d.fichiers,{label:"Fichiers (devis, plans, photos, captures)",accept:"image/*,application/pdf,.csv,.txt,.md,.xlsx,.docx"})}</div>
   <div class="card section"><div class="hd"><h3>Réalisation</h3>${S.editor.isNew?"":`<button class="btn small" data-act="projToInt">Créer l'intervention du DIU</button>`}</div>
    ${ints.length?`<div class="list">${ints.map(itemIntervention).join("")}</div>`:`<p class="note">Quand les travaux sont faits, créez l'intervention : titre, lot, entreprise et coût du devis accepté sont repris, et le projet reste lié.</p>`}</div>
@@ -2300,7 +1119,7 @@ document.addEventListener("click",async e=>{
   if(el.tagName==="A")e.preventDefault();
   switch(a){
     case "newIntervention":pickType();break;
-    case "newProjet":newEditor("projet",{titre:"",statut:"Idée",priorite:"Moyenne",lot:"",journal:[],devis:[],calculs:[],taches:[],liens:[],fichiers:[],composants:[],createdAt:new Date().toISOString()});break;
+    case "newProjet":newEditor("projet",{titre:"",statut:"Idée",priorite:"Moyenne",lot:"",journal:[],devis:[],calculs:[],taches:[],liens:[],fichiers:[],createdAt:new Date().toISOString()});break;
     case "openProjet":openEditor("projet",id);break;
     case "pdfProjet":await pdfProjet(S.editor.draft);break;
     case "projSynth":await projSynth();break;
@@ -2319,8 +1138,6 @@ document.addEventListener("click",async e=>{
     case "openEntretien":openEditor("entretien",id);break;
     case "newConfig":newEditor("config",{titre:"",date:today(),parametres:[],fichiers:[]});break;
     case "openConfig":openEditor("config",id);break;
-    case "newReseau":newEditor("reseau",{nom:"",elements:[],schemas:[]});break;
-    case "openReseau":openEditor("reseau",id);break;
     case "newType":newEditor("type",{nom:"",lot:"Autre",champs:[{l:"",t:"text",u:"",o:[]}]});break;
     case "openType":openEditor("type",id);break;
     case "dupType":{const t=clone(typeById(id));delete t.id;t.nom=t.nom+" (copie)";newEditor("type",t);break}
@@ -2330,16 +1147,7 @@ document.addEventListener("click",async e=>{
     case "addRow":{const p=el.dataset.path,arr=getPath(S.editor.draft,p)||[];const row=JSON.parse(el.dataset.tpl||"{}");if(row.id==="")row.id=uid();el.dataset.front?arr.unshift(row):arr.push(row);setPath(S.editor.draft,p,arr);rerenderKeepScroll();break}
     case "rmRow":case "rmAtt":{const arr=getPath(S.editor.draft,el.dataset.path)||[];arr.splice(+el.dataset.i,1);rerenderKeepScroll();break}
     case "pdfIntervention":await pdfIntervention(S.editor.draft);break;
-    case "newComposant":newEditor("composant",{repere:"",nom:"",code:"",cat:"Équipement",k:"equipement",reseaux:[],fichiers:[]});break;
-    case "openComposant":openEditor("composant",id);break;
-    case "openSchema":openSchema(id);break;
-    case "rgieGen":await rgieGenerate();break;
-    case "rgieAi":openAi({mode:"rgie"});break;
     case "moveRow":{const arr=getPath(S.editor.draft,el.dataset.path)||[];const i=+el.dataset.i;if(i>0){[arr[i-1],arr[i]]=[arr[i],arr[i-1]];rerenderKeepScroll()}break}
-    case "newSchema":newSchemaModal(el.dataset.res||"");break;
-    case "aiSchema":openAi({mode:"new",reseauId:el.dataset.res||""});break;
-    case "rmComp":{const arr=S.editor.draft.composants||[];S.editor.draft.composants=arr.filter(x=>x!==id);rerenderKeepScroll();break}
-    case "pdfReseau":await pdfReseau(S.editor.draft);break;
     case "pdfDiu":await pdfDiu();break;
     case "exportJson":await exportJson();break;
   }
@@ -2348,9 +1156,8 @@ function onField(e){
   const el=e.target;
   if(el.dataset.plan){planSet(el.dataset.plan,el.value);if(e.type==="change")rerenderKeepScroll();return}
   if(el.dataset.pyear){if(e.type==="change")projSetYear(el.dataset.pyear,el.value);return}
-  if(el.dataset.filter){S.filter[el.dataset.filter]=el.value;const l=$("#ilist");if(l)l.innerHTML=ilistHtml();const c=$("#clist");if(c)c.innerHTML=clistHtml();const sl=$("#slist");if(sl)sl.innerHTML=slistHtml();const pl=$("#plist");if(pl)pl.innerHTML=plistHtml();return}
+  if(el.dataset.filter){S.filter[el.dataset.filter]=el.value;const l=$("#ilist");if(l)l.innerHTML=ilistHtml();const pl=$("#plist");if(pl)pl.innerHTML=plistHtml();return}
   if(el.dataset.toggle&&S.editor){const arr=new Set(getPath(S.editor.draft,el.dataset.toggle)||[]);el.checked?arr.add(el.dataset.v):arr.delete(el.dataset.v);setPath(S.editor.draft,el.dataset.toggle,[...arr]);if(S.editor.kind==="financement"&&el.dataset.toggle==="projets")rerenderKeepScroll();return}
-  if(el.dataset.addcomp&&S.editor&&e.type==="change"){if(el.value){const arr=S.editor.draft.composants||[];if(!arr.includes(el.value))arr.push(el.value);S.editor.draft.composants=arr;rerenderKeepScroll()}return}
   if(!el.dataset.b||!S.editor)return;
   setPath(S.editor.draft,el.dataset.b,el.type==="checkbox"?el.checked:el.value);
   if(el.dataset.b==="typeId"){const t=typeById(el.value);if(t.lot)S.editor.draft.lot=t.lot}
@@ -2361,7 +1168,6 @@ function onField(e){
 document.addEventListener("input",onField);
 document.addEventListener("change",e=>{if(e.target.dataset.importjson){const f=e.target.files[0];e.target.value="";if(f)importJson(f);return}if(e.target.dataset.up){uploadFiles(e.target.dataset.up,[...e.target.files]);return}onField(e)});
 function route(){
-  if(P.open){P.open=false;$("#pidRoot").innerHTML="";document.body.style.overflow=""}
   if($("#modalRoot").innerHTML)closeModal();
   const v=(location.hash||"#accueil").slice(1);const nv=VIEWS.some(x=>x[0]===v)?v:"accueil";
   if(S.editor&&!(S.editor.inline&&S.editor.kind===nv))S.editor=null;
@@ -2376,12 +1182,11 @@ window.addEventListener("hashchange",()=>{route();window.scrollTo(0,0)});
   const [db,assets,downloads,sample]=await Promise.all([claude.use("db"),claude.use("assets").catch(()=>null),claude.use("downloads").catch(()=>null),claude.use("sample").catch(()=>null)]);
   S.db=db;S.assets=assets;S.downloads=downloads;S.sample=sample;
   if(!db){render();return}
-  const ready=()=>{if(S.loaded.size>=COLS.length+2&&!S.editor)render();else if(S.editor&&!["bien"].includes(S.editor.kind))renderTabs()};
+  const ready=()=>{if(S.loaded.size>=COLS.length+1&&!S.editor)render();else if(S.editor&&!["bien"].includes(S.editor.kind))renderTabs()};
   COLS.forEach(c=>db.collection(c).onSnapshot(snap=>{const m={};snap.docs.forEach(d=>m[d.id]={id:d.id,...d.data()});S.data[c]=m;S.loaded.add(c);ready()},err=>toast("Connexion à la base interrompue : rechargez la page.",5000)));
   db.doc("settings/bien").onSnapshot(d=>{S.bien=d.exists?clone(d.data()):{};S.loaded.add("bien");ready()},()=>{});
   db.doc("settings/plan").onSnapshot(d=>{if(d.exists&&!planSaveT)S.plan=clone(d.data())},()=>{});
   db.doc("settings/financement").onSnapshot(d=>{S.fin=d.exists?clone(d.data()):null},()=>{});
-  db.doc("settings/rgie").onSnapshot(d=>{S.rgie=d.exists?clone(d.data()):null;S.loaded.add("rgie");ready()},()=>{});
 })();
 </script>
 </body>
