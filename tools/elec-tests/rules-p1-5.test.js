@@ -15,7 +15,7 @@ module.exports = t => {
 
   // Pour chaque règle auto : ok(i) rend l'exemple conforme pour cette règle, ko(i) le rend non conforme. obj = objet attendu.
   const CASES = {
-    "p3-schema-adresse": { ok: i => { i.adresse = "Rue X 1, 4020 Jupille"; }, ko: i => { i.adresse = ""; } },
+    "p3-schema-adresse": { ok: i => { i.adresse = "Rue Exemple 1, 1000 Bruxelles"; }, ko: i => { i.adresse = ""; } },
     "p3-schema-responsable": { obj: "t1", ok: i => { i.cartouche.auteur = "K. Test"; i.cartouche.qualite = "Propriétaire"; }, ko: i => { i.cartouche.auteur = ""; } },
     "p3-schema-version": { ok: i => { i.cartouche.version = "1"; }, ko: i => { i.cartouche.version = ""; } },
     "p3-alim-caract": { ok: i => { i.raccord.icc = 3; }, ko: i => { i.raccord.reseau = ""; } },
