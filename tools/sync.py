@@ -17,4 +17,17 @@ if 'rel="manifest"' not in s:
 (root / "app").mkdir(exist_ok=True)
 if src.resolve() != (root / "app" / "index.html").resolve():
     (root / "app" / "index.html").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+# Module Électricité : copie des scripts app/elec/*.js vers public/elec/
+import shutil, hashlib
+src_elec = root / "app" / "elec"; dst_elec = root / "public" / "elec"
+if src_elec.exists():
+    if dst_elec.exists(): shutil.rmtree(dst_elec)
+    dst_elec.mkdir(parents=True)
+    h = hashlib.sha1()
+    for f in sorted(src_elec.glob("*.js")):
+        shutil.copy(f, dst_elec / f.name); h.update(f.read_bytes())
+    # numéro de version pour forcer le rechargement des scripts après une mise à jour
+    idx = root / "public" / "index.html"; t = idx.read_text(encoding="utf-8")
+    t = t.replace("<script>\n/* ====================== Constantes", f'<script>window.ELEC_V="{h.hexdigest()[:10]}";</script>\n<script>\n/* ====================== Constantes', 1)
+    idx.write_text(t, encoding="utf-8")
 print("public/index.html mis à jour")

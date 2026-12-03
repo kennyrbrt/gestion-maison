@@ -1,0 +1,5 @@
+# Tests du module Électricité
+
+- Unitaires (node, sans dépendance) : `node tools/elec-tests/run.js [filtre]`. Chaque `*.test.js` exporte `module.exports = (t, makeContext) => { t("nom", ctx => { const E = ctx.Elec; … }) }` ; `ctx` contient `Elec` chargé depuis `app/elec/` (model, symbols, rules-*, layout).
+- Interface : `python3 tools/sync.py app/index.html` puis `DEV=1 MOCK_AI=1 node tools/dev-server.mjs <port>` (port libre propre à chaque agent : 8790-8799) et un script Playwright (`require('playwright')` fonctionne depuis n'importe quel dossier). Les bibliothèques jsPDF/autotable ne sont pas joignables (CDN bloqué) : intercepter `https://cdnjs.cloudflare.com/**` et servir `/tmp/jsl/jspdf/dist/jspdf.umd.min.js` et `/tmp/jsl/at/dist/jspdf.plugin.autotable.min.js` (svg2pdf : `/tmp/jsl/s2p/dist/svg2pdf.umd.min.js` s'il existe, sinon tester le repli raster). Ouvrir `http://localhost:<port>/#elec`.
+- Le serveur de dev garde la base en mémoire : chaque redémarrage repart de zéro. `Elec.sample()` fournit un jeu d'exemple.

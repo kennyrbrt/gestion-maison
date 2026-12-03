@@ -189,6 +189,7 @@ table.t td input:focus,table.t td select:focus{border-color:var(--line);backgrou
 <div id="modalRoot"></div>
 
 <script src="/shim.js"></script>
+<script>window.ELEC_V="bf03c40a29";</script>
 <script>
 /* ====================== Constantes ====================== */
 const LOTS=["Gros œuvre","Toiture","Façades et isolation","Menuiseries","Électricité","Photovoltaïque et batterie","Chauffage et mazout","Sanitaire et eau","Égouttage","Ventilation","Finitions intérieures","Abords et clôtures","Domotique et réseau","Autre"];
@@ -273,7 +274,7 @@ const STD_TYPES=[
 ];
 const FIELD_TYPES={text:"Texte",textarea:"Texte long",number:"Nombre",date:"Date",select:"Liste de choix",checkbox:"Case à cocher"};
 const COLS=["projets","interventions","types","entretiens","configurations"];
-const VIEWS=[["accueil","Accueil"],["projets","Projets"],["interventions","Interventions"],["entretiens","Entretiens"],["configurations","Configurations"],["bien","Le bien"],["modeles","Modèles"]];
+const VIEWS=[["accueil","Accueil"],["projets","Projets"],["interventions","Interventions"],["entretiens","Entretiens"],["configurations","Configurations"],["elec","Électricité"],["bien","Le bien"],["modeles","Modèles"]];
 
 /* ====================== État ====================== */
 const S={plan:null,pview:"liste",fin:null,db:null,assets:null,downloads:null,sample:null,data:{projets:{},interventions:{},types:{},entretiens:{},configurations:{}},bien:{},loaded:new Set(),view:"accueil",editor:null,filter:{q:"",lot:"",statut:""}};
@@ -346,7 +347,7 @@ function render(){
   const m=$("#main");
   if(!S.db){m.innerHTML=`<div class="banner">La base de données n'est pas disponible dans cette vue. Ouvrez la page depuis claude.ai en étant connecté pour enregistrer vos données.</div>`;return}
   if(S.editor){m.innerHTML=renderEditor();return}
-  const v={accueil:vAccueil,projets:vProjets,interventions:vInterventions,entretiens:vEntretiens,configurations:vConfigs,bien:vBien,modeles:vModeles}[S.view]||vAccueil;
+  const v={accueil:vAccueil,projets:vProjets,interventions:vInterventions,entretiens:vEntretiens,configurations:vConfigs,elec:vElec,bien:vBien,modeles:vModeles}[S.view]||vAccueil;
   m.innerHTML=v();
 }
 function rerenderKeepScroll(){const y=window.scrollY;render();window.scrollTo(0,y)}
@@ -541,6 +542,26 @@ function edType(){
 }
 
 function renderEditor(){return ({financement:edFinancement,projet:edProjet,intervention:edIntervention,entretien:edEntretien,config:edConfig,bien:edBien,type:edType})[S.editor.kind]()}
+
+/* ---------- Module Électricité (chargé à la demande, fichiers app/elec/*.js) ---------- */
+const ELEC_FILES=["model.js","symbols.js","rules-engine.js","rules-p1-5.js","rules-p6-9.js","layout.js","editor.js","ui.js","report.js","ai.js"];
+// Ce que chaque fichier doit avoir enregistré : un script qui échoue à l'exécution déclenche quand même onload.
+const ELEC_CHECK={"model.js":E=>E.blank&&E.save,"symbols.js":E=>Array.isArray(E.symbols)&&E.symbols.length,"rules-engine.js":E=>E.analyze&&E.rule,"rules-p1-5.js":E=>(E.rules||[]).some(r=>/^p[345]-/.test(r.id)),"rules-p6-9.js":E=>E.prochaineVisite,"layout.js":E=>E.layoutUni&&E.layoutTableau,"editor.js":E=>E.openEditor,"ui.js":E=>E.mount&&E.ui,"report.js":E=>E.pdfDossier,"ai.js":E=>E.digitize&&E.openAssistant};
+const elecOk=f=>{try{return!!(window.Elec&&ELEC_CHECK[f](window.Elec))}catch(e){return false}};
+let elecLoading=null,elecTry=0;
+function loadElec(){
+  if(ELEC_FILES.every(elecOk))return Promise.resolve();
+  if(!elecLoading){
+    // nouvel essai : repartir d'un module vierge (un fichier à moitié exécuté ne peut pas être rechargé par-dessus)
+    if(window.Elec){try{window.Elec.ui&&window.Elec.ui.leaveElec&&window.Elec.ui.leaveElec()}catch(e){}try{delete window.Elec}catch(e){window.Elec=undefined}}
+    const v=(window.ELEC_V||"1")+(elecTry++?"-"+Date.now().toString(36):"");
+    elecLoading=ELEC_FILES.reduce((p,f)=>p.then(()=>new Promise((ok,ko)=>{const s=document.createElement("script");s.src="elec/"+f+"?v="+v;s.onload=()=>elecOk(f)?ok():ko(new Error("elec/"+f+" chargé mais non initialisé"));s.onerror=()=>ko(new Error("elec/"+f+" introuvable"));document.head.appendChild(s)})),Promise.resolve()).catch(e=>{elecLoading=null;throw e});
+  }
+  return elecLoading}
+function vElec(){
+  const go=()=>{const r=$("#elecRoot");if(!r)return;loadElec().then(()=>{if($("#elecRoot")===r)return Elec.mount(r)}).catch(e=>{console.error(e);if($("#elecRoot")!==r)return;r.innerHTML=`<div class="empty">Module Électricité indisponible (${esc(e.message)}).<div class="row" style="justify-content:center;margin-top:10px"><button type="button" class="btn primary" id="elecRetry">Réessayer</button></div></div>`;const b=$("#elecRetry");if(b)b.onclick=()=>{r.innerHTML=`<div class="empty">Chargement du module Électricité…</div>`;go()}})};
+  setTimeout(go,0);
+  return `<div id="elecRoot"><div class="empty">Chargement du module Électricité…</div></div>`}
 
 /* ====================== Enregistrement ====================== */
 const KIND_COL={projet:"projets",intervention:"interventions",entretien:"entretiens",config:"configurations",type:"types"};

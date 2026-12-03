@@ -1,0 +1,29 @@
+# Spécification — Module schémas électriques RGIE (résumé opérationnel)
+
+Doc complète : https://claude.ai/artifact/PvS65KiYbz4RyXVLgSXis3 · Contrat technique : `app/elec/CONTRACT.md`.
+
+## Périmètre
+- Une seule installation domestique belge : une adresse, un raccordement BT (1N×230, 2×230 sur réseau 3×230, 3×230, 3N×400). Plusieurs tableaux (principal + divisionnaires) ; équipements extérieurs et de production : PV, onduleurs, batteries, borne de recharge, groupe, extérieur, annexes.
+- Un seul utilisateur (propriétaire, ingénieur non installateur agréé). Repart d'une feuille blanche (aucune reprise de l'ancien module).
+- Le rapport d'autocontrôle prépare le contrôle par un organisme agréé, il ne le remplace pas (mention obligatoire).
+
+## Référentiel
+- RGIE Livre 1 version 07 (AR 13/08/2026, MB 15/09/2026, d'application 1/11/2026), texte : `docs/rgie-livre1-v07.txt`. Le moteur doit couvrir **l'ensemble du Livre 1 applicable au domestique** : matrice de couverture article → type (auto, mesure, visuel, info, na) → règles → tests ; tout article non automatisable devient un point de la checklist du rapport ; taux de couverture affiché.
+- Parties : 1 généralités · 2 définitions dont 2.12 documents et 2.13 symboles (tableau 2.23) · 3 caractéristiques générales dont 3.1.2 contenu des schémas/plans et 3.1.3 repérage · 4 protections (chocs, thermique, surintensités, surtensions) · 5 choix et mise en œuvre (canalisations, appareillage, terres, liaisons) · 6 contrôles (6.4 conformité, 6.5 visites) · 7 emplacements spéciaux (7.1 salle de bain/douche, 7.4 extérieur, 7.22 véhicules électriques, 7.103 batteries, 7.112 PV domestique ≤ 10 kVA ; piscine, sauna… = na sauf si présents) · 8 installations existantes (8.2.1 : 16 dérogations pour parties d'avant le 1/10/1981 ; 8.2.2 : 11 dérogations pour parties « ancien RGIE ») · 9 devoirs des personnes (9.1 propriétaire).
+- Autres : IEC 60617 (symboles hors tableau RGIE), IEC 81346-2 (repères -QF, -FB…), Synergrid C1/107 (raccordement), C10/11 (production décentralisée).
+
+## Fonctions
+1. **Questionnaire de raccordement** (avant tout dessin) : GRD (ORES, RESA, AIEG, AIESH, REW, Fluvius, Sibelga), réseau, calibre du branchement, compteur (type, tarif, emplacement), schéma de liaison à la terre, type et résistance de la prise de terre, nature des travaux, dates des parties existantes, production/stockage, borne, locaux spéciaux, gros consommateurs. Réponse « inconnue » possible → règles dépendantes en « à vérifier ».
+2. **Modèle unique** ; trois vues synchronisées (modifier dans une vue = modifier partout ; sélection croisée ; contrôle de concordance avant export) :
+   - Unifilaire : origine, tableaux, protections avec caractéristiques, circuits (lettre, câble, section), points dans l'ordre, repères, cartouche. Mise en page automatique déterministe, ajustable.
+   - Plan de position : fond de plan par niveau = **scan papier** redressé, recadré, mis à l'échelle (2 points + cote) ; points repérés lettre+numéro placés par local ; colonne « à placer » ; légende.
+   - Plan de tableau : rangées, modules occupés/libres, repères et étiquettes, réorganisation par glisser-déposer, étiquettes imprimables.
+3. **Éditeur** SVG glisser-déposer (souris, stylet, doigt) : bibliothèque recherchable, grille magnétique, rotation, accroche sur bornes compatibles, sélection multiple, duplication de circuit avec renumérotation, annuler/rétablir, enregistrement auto, propriétés contrôlées, zoom 25–400 %.
+4. **Moteur de règles** < 200 ms ; gravités Non conforme / À vérifier / Recommandation ; justification possible (statut « justifié », visible dans le rapport) ; règles = données versionnées avec référence d'article ; tests conforme + non conforme par règle.
+   **Régimes** (partie 8) par tableau, hérités par circuits/points, modifiables par objet : nouveau (Livre 1 complet), ancienRGIE (dérogations 8.2.2), ancien (dérogations 8.2.1, repéré « partie ancienne » sur l'unifilaire). Chaque dérogation = variante de la règle assouplie, avec ses conditions posées comme questions. Vue « mise à niveau » → création d'un projet dans le plan pluriannuel du carnet.
+5. **Numérisation IA** : l'IA relève (n'invente rien, libellés mot pour mot, quantités « ×17 »), l'application met en page. Import multi-pages, retrait des pages, prétraitement (redressement, contraste, JPEG ~1600 px), classification de page, extraction page par page avec reprise, fusion des pages (circuits continués), décompte de contrôle, écran de relecture source/résultat avec confiance, rien n'est enregistré avant validation.
+6. **Assistant IA** : panneau de discussion à côté de l'éditeur ; contexte = questionnaire + modèle résumé + sélection + alertes ; explique une alerte avec l'article, propose des dimensionnements, propose des actions typées (ajouter un circuit, déplacer sous un autre diff, changer un calibre) affichées en aperçu avant application ; ne déclare jamais la conformité ; rappels de sécurité ; historique conservé.
+7. **Validation et rapport d'autocontrôle** : revue des alertes ; mesures guidées (terre, continuité PE et liaisons, isolement par circuit, test de chaque diff) ; checklist visuelle ; concordance finale ; instantané de révision ; PDF : garde, synthèse, tableau règle/réf/objet/résultat/preuve, annexes (unifilaire, plans, tableaux, liste des circuits), mention « autocontrôle préparatoire ». Après visite : joindre le PV de l'organisme, créer l'intervention dans le DIU, échéance de la prochaine visite dans les entretiens.
+
+## Exigences non fonctionnelles
+Fichiers JS séparés chargés à l'ouverture du module ; fluide pour 40 circuits / 300 points sur smartphone ; édition sur tablette/PC, consultation et mesures sur téléphone ; PDF vectoriel A4/A3 paysage < 1 Mo/plan ; exports SVG, JSON, étiquettes ; clavier, contrastes, thèmes clair/sombre.

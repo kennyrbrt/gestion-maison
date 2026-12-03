@@ -2,3 +2,4 @@ node_modules/
 .wrangler/
 *.sqlite
 .DS_Store
+docs/rgie-livre1-v07.txt
