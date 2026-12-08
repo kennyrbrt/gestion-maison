@@ -598,7 +598,7 @@ async function uploadFiles(path,files){
 }
 
 /* ====================== PDF ====================== */
-function T(s){return String(s??"").replace(/œ/g,"oe").replace(/Œ/g,"OE").replace(/€/g,"EUR").replace(/[’‘]/g,"'").replace(/[“”«»]/g,'"').replace(/[—–]/g,"-").replace(/…/g,"...").replace(/²/g,"2").replace(/≥/g,">=").replace(/[^\x00-\xFF]/g,"")}
+function T(s){return String(s??"").replace(/œ/g,"oe").replace(/Œ/g,"OE").replace(/€/g,"EUR").replace(/[’‘]/g,"'").replace(/[“”«»]/g,'"').replace(/[—–]/g,"-").replace(/…/g,"...").replace(/²/g,"2").replace(/³/g,"3").replace(/λ/g,"lambda ").replace(/Ø/g,"diam. ").replace(/×/g,"x").replace(/≥/g,">=").replace(/[^\x00-\xFF]/g,"")}
 const INK=[21,32,43],ACC=[217,83,26],PLAN=[30,74,114],MUTED=[90,103,117];
 function newDoc(orientation="portrait"){if(!window.jspdf){toast("Bibliothèque PDF non chargée : rechargez la page.",4000);return null}return new window.jspdf.jsPDF({unit:"mm",format:"a4",orientation,compress:true})}
 function pdfHead(doc,kicker,title,sub){
@@ -781,8 +781,26 @@ function calcCard(c,i,d){
    </tbody></table></div>
    <div class="row" style="margin-top:8px"><button class="btn small" data-act="addRow" data-path="calculs.${i}.lignes" data-tpl='{"nom":"","expr":"","unite":""}'>Ajouter une ligne</button><span class="note">Une ligne peut utiliser les noms des lignes au-dessus : + − * / ^ ( ), sqrt, min, max, round(x;2), pi… Virgule décimale acceptée.</span></div>
    ${fld("Hypothèses et sources","calculs."+i+".note",c.note,{t:"textarea",rows:2})}</div>`}
+/* Détail d'un devis : postes chiffrés, spécifications, conditions, remarques */
+const dvPosteHt=q=>{const h=nb(q.htva);if(h!=null)return h;const a=nb(q.qte),b=nb(q.pu);return a!=null&&b!=null?Math.round(a*b*100)/100:null};
+function dvPostesSum(x){const ps=(x.postes||[]).filter(q=>!q.opt);if(!ps.length)return null;return Math.round(ps.reduce((a,q)=>a+(dvPosteHt(q)||0),0)*100)/100}
+function dvSumTxt(x){const s=dvPostesSum(x),n=(x.postes||[]).length;if(!n)return "aucun poste détaillé";const ht=nb(x.htva),ec=s!=null&&ht!=null?Math.round((ht-s)*100)/100:null;
+  return `${n} poste(s) · ${fmtEur(s||0)} HTVA${ec&&Math.abs(ec)>=1?` · <span style="color:var(--warn)">écart ${fmtEur(ec)} avec le montant du devis</span>`:""}`}
+const DV_OPEN=new Set();
+function dvDetailHtml(x,i){const ps=x.postes||[],b=k=>`devis.${i}.${k}`;
+  return `<details data-dvid="${esc(x.id||i)}" ${DV_OPEN.has(x.id||i)?"open":""}><summary style="cursor:pointer;padding:4px 0"><b>Détail</b>${x.ref?` · n° ${esc(x.ref)}`:""} · <span class="note" id="dv_ps_${i}">${dvSumTxt(x)}</span></summary>
+   <div class="form" style="margin:6px 0">${fld("N° de devis",b("ref"),x.ref,{ph:"ex. 2026241"})}</div>
+   <div class="tbl-wrap"><table class="t" style="min-width:760px"><thead><tr><th>Poste</th><th style="width:80px">Qté</th><th style="width:80px">Unité</th><th style="width:100px">PU HTVA</th><th style="width:110px">Total HTVA</th><th style="width:60px" title="Option non comprise dans le total">Option</th><th style="width:40px"></th></tr></thead><tbody>
+   ${ps.map((q,j)=>`<tr><td><input aria-label="Poste" data-b="${b("postes."+j+".libelle")}" value="${esc(q.libelle)}" placeholder="ex. Isolation PIR 140 mm"></td><td><input class="mono" inputmode="decimal" aria-label="Quantité" data-b="${b("postes."+j+".qte")}" value="${esc(q.qte)}"></td><td><input aria-label="Unité" data-b="${b("postes."+j+".unite")}" value="${esc(q.unite)}" placeholder="m²"></td><td><input class="mono" inputmode="decimal" aria-label="Prix unitaire HTVA" data-b="${b("postes."+j+".pu")}" value="${esc(q.pu)}"></td><td><input class="mono" inputmode="decimal" aria-label="Total HTVA" data-b="${b("postes."+j+".htva")}" value="${esc(q.htva)}" placeholder="${esc(dvPosteHt({qte:q.qte,pu:q.pu})??"")}"></td><td style="text-align:center"><input type="checkbox" aria-label="Option" data-b="${b("postes."+j+".opt")}" ${q.opt?"checked":""} style="width:20px;height:20px"></td><td><button class="btn small danger" data-act="rmRow" data-path="${b("postes")}" data-i="${j}" aria-label="Supprimer le poste">✕</button></td></tr>
+     ${q.detail?`<tr><td colspan="7" class="note" style="padding:0 8px 8px">${esc(q.detail)}</td></tr>`:""}`).join("")}
+   </tbody></table></div>
+   <button class="btn small" style="margin:6px 0" data-act="addRow" data-path="${b("postes")}" data-tpl='{"id":"","libelle":"","qte":"","unite":"","pu":"","htva":"","opt":false}'>Ajouter un poste</button>
+   <div class="form">${fld("Spécifications techniques",b("technique"),x.technique,{t:"textarea",rows:Math.min(8,Math.max(2,String(x.technique||"").split("\n").length+1)),full:true,ph:"Matériaux, marques, performances (R, λ…), mise en œuvre"})}
+    ${fld("Conditions",b("conditions"),x.conditions,{t:"textarea",rows:2,full:true,ph:"Acompte, délai d'exécution, garantie"})}
+    ${fld("Remarques",b("note"),x.note,{t:"textarea",rows:2,full:true,ph:"Inclus / exclus, options, points à négocier"})}</div></details>`}
+document.addEventListener("toggle",e=>{const k=e.target?.dataset?.dvid;if(k)e.target.open?DV_OPEN.add(k):DV_OPEN.delete(k)},true);
 function projLive(){const d=S.editor?.draft;if(!d||S.editor.kind!=="projet")return;
-  (d.devis||[]).forEach((x,i)=>{const e=$("#dv_tvac_"+i);if(e)e.textContent=dvTvac(x)==null?"—":fmtEur(Math.round(dvTvac(x)*100)/100)});
+  (d.devis||[]).forEach((x,i)=>{const e=$("#dv_tvac_"+i);if(e)e.textContent=dvTvac(x)==null?"—":fmtEur(Math.round(dvTvac(x)*100)/100);const s=$("#dv_ps_"+i);if(s)s.innerHTML=dvSumTxt(x)});
   const s=$("#dv_sum");if(s)s.innerHTML=dvSumHtml(d);
   (d.calculs||[]).forEach((c,i)=>{if(c.kind==="fin"){const e=$("#calc_"+i);if(e)e.innerHTML=finRes(c,d)}else techRes(c).forEach((r,j)=>{const e=$(`#calc_${i}_${j}`);if(e)e.innerHTML=r.err?`<span style="color:var(--bad)">${esc(r.err)}</span>`:r2(r.v)})});
   const rp=$("#p_reprise");if(rp)rp.innerHTML=repriseHtml(d);const pa=$("#p_alloc");if(pa)pa.textContent=allocTxt(d)}
@@ -818,7 +836,7 @@ function edProjet(){
   <div class="card section"><div class="hd"><h3>Devis</h3><button class="btn small" data-act="addRow" data-path="devis" data-tpl='{"id":"","fournisseur":"","objet":"","date":"","validite":"","htva":"","tva":"6","statut":"Demandé","note":""}'>Ajouter un devis</button></div>
    ${(d.devis||[]).length?`<div class="tbl-wrap"><table class="t" style="min-width:980px"><thead><tr><th>Fournisseur</th><th>Objet</th><th style="width:130px">Date</th><th style="width:130px">Valable jusqu'au</th><th style="width:110px">HTVA (€)</th><th style="width:80px">TVA</th><th style="width:110px">TVAC</th><th style="width:120px">Statut</th><th style="width:40px"></th></tr></thead><tbody>
    ${d.devis.map((x,i)=>`<tr><td><input aria-label="Fournisseur" data-b="devis.${i}.fournisseur" value="${esc(x.fournisseur)}"></td><td><input aria-label="Objet" data-b="devis.${i}.objet" value="${esc(x.objet)}" placeholder="ex. carrelage + chape"></td><td><input type="date" aria-label="Date" data-b="devis.${i}.date" value="${esc(x.date)}"></td><td><input type="date" aria-label="Validité" data-b="devis.${i}.validite" value="${esc(x.validite)}" style="${x.validite&&daysTo(x.validite)<0&&x.statut!=="Accepté"?"color:var(--bad)":""}"></td><td><input class="mono" inputmode="decimal" aria-label="Montant HTVA" data-b="devis.${i}.htva" value="${esc(x.htva)}"></td><td>${sel(`devis.${i}.tva`,x.tva??"21",[["6","6 %"],["21","21 %"],["0","0 %"]],"TVA")}</td><td class="mono" id="dv_tvac_${i}" style="padding:10px 8px">${dvTvac(x)==null?"—":fmtEur(Math.round(dvTvac(x)*100)/100)}</td><td>${sel(`devis.${i}.statut`,x.statut,DSTATUTS,"Statut")}</td><td><button class="btn small danger" data-act="rmRow" data-path="devis" data-i="${i}" aria-label="Supprimer">✕</button></td></tr>
-     <tr><td colspan="9" style="border-bottom:2px solid var(--line)"><input aria-label="Remarques sur le devis" placeholder="Remarques : inclus / exclus, délai, points à négocier…" data-b="devis.${i}.note" value="${esc(x.note)}"></td></tr>`).join("")}
+     <tr><td colspan="9" style="border-bottom:2px solid var(--line)">${dvDetailHtml(x,i)}</td></tr>`).join("")}
    </tbody></table></div><div id="dv_sum">${dvSumHtml(d)}</div><p class="note">TVA 6 % : rénovation d'un logement privé de plus de 10 ans (attestation à remettre à l'entrepreneur). Joignez les PDF des devis dans « Fichiers ».</p>`:`<p class="note">Comparez les offres : montant HTVA, TVA (6 % ou 21 %), validité et statut. Le total TVAC et l'écart au budget se calculent seuls.</p>`}</div>
   <div class="card section"><div class="hd"><h3>Calculs</h3><div class="row"><button class="btn small" data-act="addRow" data-path="calculs" data-tpl='{"id":"","kind":"fin","titre":"Rentabilité","inv":"","primes":"","eco":"","coutAn":"","hausse":"2","duree":"20","taux":"3","devis":"","note":""}'>Calcul financier</button><button class="btn small" data-act="addRow" data-path="calculs" data-tpl='${esc(JSON.stringify({id:"",kind:"tech",titre:"Calcul technique",lignes:[{nom:"",expr:"",unite:""}],note:""}))}'>Calcul technique</button></div></div>
    ${(d.calculs||[]).length?"":`<p class="note">Financier : temps de retour, VAN et TRI à partir d'un devis, des primes et de l'économie annuelle. Technique : une feuille de formules nommées (puissance, section, débit, dimensionnement…).</p>`}</div>
@@ -864,7 +882,7 @@ function projImport(){
       go.disabled=true;st.textContent="Analyse en cours…";const d=S.editor.draft;
       try{const res=await S.sample.json(`Range le TEXTE ci-dessous dans le projet de travaux « ${d.titre||"sans titre"} ». Réponds uniquement en JSON :
 {"journal":[{"type":"Recherche|Décision|Contact / artisan|Idée|Question|Note","texte":"résumé fidèle et autonome en français, 1 à 6 phrases, avec chiffres, marques et références cités"}],
- "devis":[{"fournisseur":"","objet":"","date":"AAAA-MM-JJ ou vide","validite":"AAAA-MM-JJ ou vide","htva":"montant HTVA en nombre ou vide","tva":"6|21|0","note":"inclus/exclus, délais"}],
+ "devis":[{"fournisseur":"","ref":"n° du devis","objet":"10 mots au plus","date":"AAAA-MM-JJ ou vide","validite":"AAAA-MM-JJ ou vide","htva":"montant HTVA en nombre ou vide","tva":"6|21|0","postes":[{"libelle":"court, sans prix","qte":null,"unite":"","pu":null,"htva":null,"option":false}],"technique":"spécifications, une ligne « - » par point","conditions":"acompte, délai, garantie","note":"inclus/exclus, options"}],
  "taches":["action concrète restant à faire"],
  "prochaine":"la prochaine étape la plus utile, ou vide"}
 Règles : n'invente rien ; un devis seulement si un prix ferme d'un fournisseur nommé figure dans le texte (si seul le TVAC est donné, convertis en HTVA avec le taux indiqué) ; regroupe en peu d'entrées de journal substantielles plutôt que beaucoup de petites ; les décisions prises ont le type « Décision » avec leur raison.
@@ -876,7 +894,7 @@ TEXTE
 ${txt.slice(0,30000)}`,{modelTier:"default"});
         const J=(Array.isArray(res?.journal)?res.journal:[]).filter(j=>j?.texte),D=(Array.isArray(res?.devis)?res.devis:[]).filter(x=>x?.fournisseur),Tk=(Array.isArray(res?.taches)?res.taches:[]).filter(t=>typeof t==="string"&&t.trim());
         d.journal=[...J.map(j=>({id:uid(),date:today(),type:JTYPES.includes(j.type)?j.type:"Note",texte:String(j.texte),lien:""})),...(d.journal||[])];
-        d.devis=[...(d.devis||[]),...D.map(x=>({id:uid(),fournisseur:String(x.fournisseur),objet:String(x.objet||""),date:/^\d{4}-\d\d-\d\d$/.test(x.date||"")?x.date:"",validite:/^\d{4}-\d\d-\d\d$/.test(x.validite||"")?x.validite:"",htva:x.htva==null?"":String(x.htva),tva:["6","21","0"].includes(String(x.tva))?String(x.tva):"21",statut:"Reçu",note:String(x.note||"")}))];
+        d.devis=[...(d.devis||[]),...D.map(x=>({id:uid(),fournisseur:String(x.fournisseur),objet:String(x.objet||""),date:/^\d{4}-\d\d-\d\d$/.test(x.date||"")?x.date:"",validite:/^\d{4}-\d\d-\d\d$/.test(x.validite||"")?x.validite:"",htva:x.htva==null?"":String(x.htva),tva:["6","21","0"].includes(String(x.tva))?String(x.tva):"21",statut:"Reçu",ref:String(x.ref||""),postes:(Array.isArray(x.postes)?x.postes:[]).filter(q=>q&&q.libelle).map(q=>({id:uid(),libelle:String(q.libelle),qte:nb(q.qte)??"",unite:String(q.unite||""),pu:nb(q.pu)??"",htva:nb(q.htva)??"",opt:!!q.option,detail:""})),technique:String(x.technique||""),conditions:String(x.conditions||""),note:String(x.note||"")}))];
         d.taches=[...(d.taches||[]),...Tk.map(t=>({id:uid(),txt:t.trim(),fait:false,date:""}))];
         if(res?.prochaine&&!d.prochaine)d.prochaine=String(res.prochaine);
         closeModal();rerenderKeepScroll();toast(`Ajouté : ${J.length} entrée(s), ${D.length} devis, ${Tk.length} tâche(s). Relisez puis enregistrez.`,4500)}
@@ -898,7 +916,11 @@ async function pdfProjet(d){
   y=para(doc,y,"Objectif et contraintes",d.resume);
   if(d.synthese?.texte)y=para(doc,y,"Synthèse au "+fmtD(d.synthese.date),d.synthese.texte);
   const tk=(d.taches||[]).filter(t=>t.txt);if(tk.length){y=h2(doc,y,"Tâches");y=tbl(doc,y,["","Tâche","Pour le"],tk.map(t=>[t.fait?"Fait":"A faire",t.txt,fmtD(t.date)]),{cols:{0:{cellWidth:18},2:{cellWidth:24}}})}
-  const dv=d.devis||[];if(dv.length){y=h2(doc,y,"Devis");y=tbl(doc,y,["Fournisseur","Objet","Date","Validité","HTVA","TVA","TVAC","Statut"],dv.map(x=>[x.fournisseur,[x.objet,x.note].filter(Boolean).join(" - "),fmtD(x.date),fmtD(x.validite),fmtEur(nb(x.htva)),(x.tva??"21")+" %",fmtEur(dvTvac(x)==null?"":Math.round(dvTvac(x)*100)/100),x.statut]),{cols:{1:{cellWidth:50}}})}
+  const dv=d.devis||[];if(dv.length){y=h2(doc,y,"Devis");y=tbl(doc,y,["Fournisseur","Objet","Date","Validité","HTVA","TVA","TVAC","Statut"],dv.map(x=>[x.fournisseur,[x.objet,x.ref&&"n° "+x.ref].filter(Boolean).join(" - "),fmtD(x.date),fmtD(x.validite),fmtEur(nb(x.htva)),(x.tva??"21")+" %",fmtEur(dvTvac(x)==null?"":Math.round(dvTvac(x)*100)/100),x.statut]),{cols:{1:{cellWidth:50}}});
+    for(const x of dv){const ps=(x.postes||[]).filter(q=>q.libelle);if(!ps.length&&!x.technique&&!x.conditions&&!x.note)continue;
+      y=h2(doc,y,`Détail du devis ${x.fournisseur||""}${x.ref?" n° "+x.ref:""}`);
+      if(ps.length){const s=dvPostesSum(x);y=tbl(doc,y,["Poste","Qté","PU HTVA","Total HTVA"],[...ps.map(q=>[q.libelle+(q.opt?" (option)":"")+(q.detail?"\n"+q.detail:""),[q.qte,q.unite].filter(Boolean).join(" "),q.pu!==""&&q.pu!=null?fmtEur(nb(q.pu)):"",dvPosteHt(q)!=null?fmtEur(dvPosteHt(q)):""]),["Total des postes (hors options)","","",fmtEur(s||0)]],{cols:{1:{cellWidth:22},2:{cellWidth:26},3:{cellWidth:28}}})}
+      y=para(doc,y,"Spécifications techniques",x.technique);y=para(doc,y,"Conditions",x.conditions);y=para(doc,y,"Remarques",x.note)}}
   for(const c of d.calculs||[]){if(c.kind==="fin"){const R=finCalc(c,d);y=h2(doc,y,"Calcul - "+(c.titre||"financier"));
       y=tbl(doc,y,null,[["Investissement TVAC",fmtEur(R.inv)],["Primes",fmtEur(nb(c.primes))],["Économie 1re année",c.eco&&fmtEur(nb(c.eco))+"/an"],["Coût annuel",c.coutAn&&fmtEur(nb(c.coutAn))+"/an"],["Hausse énergie / actualisation",`${c.hausse||0} % / ${c.taux||3} %`],
         ...(R.ok?[["Investissement net",fmtEur(Math.round(R.net))],["Temps de retour simple",R.pb==null?"non atteint":r2(R.pb)+" ans"],["Temps de retour actualisé",R.pbA==null?"non atteint":r2(R.pbA)+" ans"],[`VAN sur ${R.n} ans`,fmtEur(Math.round(R.van))],["TRI",R.tri==null?"-":r2(R.tri*100)+" %"]]:[])].filter(r=>r[1]),{kv:true})}
@@ -1175,15 +1197,24 @@ RÈGLES : n'invente rien ; une donnée absente reste null ou vide ; dates au for
 
 PLUSIEURS TRAVAUX DANS UN MÊME DOCUMENT : si un devis ou une facture regroupe des ensembles de travaux INDÉPENDANTS (qui pourraient être décidés, planifiés, financés ou réalisés séparément : ex. toiture + gouttières + fenêtre de toit, ou chaudière + adoucisseur), crée UN ÉLÉMENT PAR ENSEMBLE dans "elements", avec ses postes et sa part du montant. Ne découpe pas un ensemble cohérent (ex. dépose + fourniture + pose d'une même chaudière = un seul élément). Les frais communs à tous (échafaudage, déplacement, mise en décharge, remise globale) vont dans "document.fraisCommuns" et ne sont comptés dans aucun élément. Si tout forme un seul ensemble, renvoie un seul élément.
 
+OÙ RANGER CHAQUE INFORMATION (la fiche doit rester claire, sans redite) :
+- "postes" : UN poste par ligne chiffrée du document, dans l'ordre. "libelle" court et sans prix ni quantité (ex. « Isolation PIR 140 mm ») ; "qte", "unite" (m², mct, pc, forfait…), "pu" (prix unitaire HTVA) et "htva" (total de la ligne) en nombres ; "option": true pour une option non comprise dans le total ; "detail" = précision technique propre à ce poste, une phrase au plus, sinon vide. Garde les postes à 0 € (ils précisent ce qui est inclus).
+- projet "resume" (affiché « Objectif et contraintes ») : 2 à 4 phrases courtes. L'objectif (pourquoi ces travaux, résultat attendu : ex. isoler la toiture plate et refaire l'étanchéité) puis les contraintes et exclusions importantes (ex. panneaux photovoltaïques à démonter, pas de pare-vapeur prévu). JAMAIS la liste des postes, ni de prix, ni le détail des matériaux.
+- projet "devis"[0] : "objet" = résumé en 10 mots au plus ; "ref" = n° du devis (et section) ; "technique" = spécifications (matériaux, marques, performances λ/R/U, mise en œuvre), une ligne par point commençant par « - » ; "conditions" = acompte, délai, garantie ; "note" = remarques utiles (options, exclusions, incohérences) en une ou deux phrases.
+- projet "echeance" : seulement une date souhaitée par le propriétaire, JAMAIS la date de validité du devis.
+- projet "taches" : actions concrètes à faire (vérifier, demander, comparer), sans redire les manques.
+- projet "journal" : une phrase factuelle (ex. « Devis reçu le … pour … »), sans redire le reste.
+- "manques" : informations absentes ou à clarifier, une courte phrase chacune.
+
 Réponds UNIQUEMENT par ce JSON :
 {"raison":"une phrase","confiance":0.0,
  "document":{"nature":"devis|facture|autre","fournisseur":"","bce":"","reference":"","date":"","validite":"","tva":"6|21|0","totalHtva":null,"totalTvac":null,"fraisCommuns":[{"libelle":"","htva":null}]},
  "elements":[{
    "cible":"intervention|projet",
-   "postes":[{"libelle":"","htva":null}],
+   "postes":[{"libelle":"","qte":null,"unite":"","pu":null,"htva":null,"option":false,"detail":""}],
    "partHtva":null,"partTvac":null,
    "intervention":{"typeId":"","titre":"","lot":"","statut":"","dateDebut":"","dateFin":"","localisation":"","executant":"","bce":"","cout":null,"garantie":"","description":"","caches":"","risques":"","entretien":"","champs":{},"libres":[{"label":"","valeur":""}],"pieces":{}},
-   "projet":{"titre":"","lot":"","statut":"","priorite":"","localisation":"","budget":null,"echeance":"","resume":"","prochaine":"","devis":[{"fournisseur":"","objet":"","date":"","validite":"","htva":null,"tva":"6|21|0","statut":"Reçu","note":""}],"taches":[""],"journal":""}
+   "projet":{"titre":"","lot":"","statut":"","priorite":"","localisation":"","budget":null,"echeance":"","resume":"","prochaine":"","devis":[{"fournisseur":"","ref":"","objet":"","date":"","validite":"","htva":null,"tva":"6|21|0","statut":"Reçu","technique":"","conditions":"","note":""}],"taches":[""],"journal":""}
  }],
  "nouveauType":null,
  "documents":[{"index":1,"nature":"devis|facture|photo|fiche technique|attestation|plan|garantie|descriptif|autre","resume":""}],
@@ -1238,7 +1269,7 @@ async function inspRun(m){
 /* Éléments proposés par l'IA (compatible avec une réponse à un seul objet) */
 function inspElements(res){
   const els=Array.isArray(res.elements)&&res.elements.length?res.elements:[{cible:res.cible,intervention:res.intervention,projet:res.projet}];
-  return els.filter(e=>e&&typeof e==="object").map((e,i)=>({i,cible:INSP.cible!=="auto"?INSP.cible:(e.cible==="projet"?"projet":"intervention"),postes:(Array.isArray(e.postes)?e.postes:[]).filter(p=>p&&p.libelle).map(p=>({libelle:String(p.libelle),htva:nb(p.htva)})),
+  return els.filter(e=>e&&typeof e==="object").map((e,i)=>({i,cible:INSP.cible!=="auto"?INSP.cible:(e.cible==="projet"?"projet":"intervention"),postes:(Array.isArray(e.postes)?e.postes:[]).filter(p=>p&&p.libelle).map(p=>({libelle:String(p.libelle).trim(),qte:nb(p.qte),unite:p.unite?String(p.unite):"",pu:nb(p.pu),htva:nb(p.htva)??(nb(p.qte)!=null&&nb(p.pu)!=null?Math.round(nb(p.qte)*nb(p.pu)*100)/100:null),opt:!!p.option,detail:p.detail?String(p.detail).trim():""})),
     partHtva:nb(e.partHtva),partTvac:nb(e.partTvac),intervention:e.intervention||{},projet:e.projet||{},on:true,titre:"",
     typeId:allTypes().some(t=>t.id===e.intervention?.typeId)?e.intervention.typeId:"std-libre"}))}
 const elTitle=e=>e.titre||(e.cible==="projet"?e.projet.titre:e.intervention.titre)||e.postes.map(p=>p.libelle).join(", ")||"Sans titre";
@@ -1256,14 +1287,23 @@ function inspBuild(res,el,ctx){
   const partH=el.partHtva!=null?el.partHtva+extra:null,partT=el.partTvac!=null&&!extra?el.partTvac:partH!=null?partH*(1+tvaR):null;
   const commun=multi?`${doc.nature==="facture"?"Facture":"Devis"} commun${doc.reference?" "+doc.reference:""}${doc.totalHtva!=null?` (total ${fmtEur(doc.totalHtva)} HTVA)`:""} avec : ${ctx.autres.join(", ")}`:"";
   const fraisTxt=extra?`dont ${fmtEur(Math.round(extra*100)/100)} HTVA de frais communs répartis`:"";
-  const postesTxt=el.postes.length?"Postes : "+el.postes.map(p=>p.libelle+(p.htva!=null?` (${fmtEur(p.htva)} HTVA)`:"")).join(" ; "):"";
+  const pLine=q=>`${q.libelle}${q.qte!=null?` : ${String(q.qte).replace(".",",")}${q.unite?" "+q.unite:""}${q.pu!=null?" × "+fmtEur(q.pu):""}`:""}${q.htva!=null?` = ${fmtEur(q.htva)} HTVA`:""}${q.opt?" (option)":""}`;
+  const postesTxt=el.postes.length?"Postes :\n"+el.postes.map(q=>"- "+pLine(q)).join("\n")+(extra?`\n- Part des frais communs (${doc.frais.map(f=>f.libelle).join(", ")}) = ${fmtEur(Math.round(extra*100)/100)} HTVA`:""):"";
+  const manquesJ=(res.manques||[]).filter(Boolean).length?[{id:uid(),date:today(),type:"Question",texte:"À clarifier :\n"+res.manques.filter(Boolean).map(x=>"- "+String(x).trim()).join("\n"),lien:""}]:[];
   if(el.cible==="projet"){const p=el.projet;
     let devis=(Array.isArray(p.devis)?p.devis:[]).filter(x=>x&&x.fournisseur);
-    if(doc.nature==="devis"&&(doc.fournisseur||devis.length)){const x=devis[0]||{};devis=[{fournisseur:doc.fournisseur||x.fournisseur,objet:x.objet||el.postes.map(q=>q.libelle).join(", "),date:doc.date||x.date,validite:doc.validite||x.validite,htva:partH!=null?partH:x.htva,tva:doc.tva||x.tva,statut:"Reçu",note:[commun,fraisTxt,x.note].filter(Boolean).join(" ; ")}]}
-    return{titre:str(el.titre||p.titre)||elTitle(el),statut:PSTATUTS.includes(p.statut)?p.statut:(doc.nature==="devis"?"Devis en cours":"Idée"),priorite:PRIOS.includes(p.priorite)?p.priorite:"Moyenne",lot:LOTS.includes(p.lot)?p.lot:"",localisation:str(p.localisation),budget:num(p.budget??(partT!=null?Math.round(partT):null)),echeance:date(p.echeance),resume:[str(p.resume),postesTxt].filter(Boolean).join("\n"),prochaine:str(p.prochaine),
-      devis:devis.map(x=>({id:uid(),fournisseur:str(x.fournisseur),objet:str(x.objet),date:date(x.date),validite:date(x.validite),htva:num(x.htva),tva:["6","21","0"].includes(String(x.tva))?String(x.tva):"21",statut:DSTATUTS.includes(x.statut)?x.statut:"Reçu",note:str(x.note)})),
+    const r2c=v=>Math.round(v*100)/100;
+    if(doc.nature==="devis"&&(doc.fournisseur||devis.length)){const x=devis[0]||{};
+      const postes=el.postes.map(q=>({id:uid(),libelle:q.libelle,qte:q.qte??"",unite:q.unite,pu:q.pu??"",htva:q.htva??"",opt:q.opt,detail:q.detail}));
+      if(extra)postes.push({id:uid(),libelle:`Part des frais communs (${doc.frais.map(f=>f.libelle).join(", ")})`,qte:"",unite:"",pu:"",htva:r2c(extra),opt:false,detail:""});
+      const communNote=multi?`Devis commun avec : ${ctx.autres.join(", ")}${doc.totalHtva!=null?` (total ${fmtEur(doc.totalHtva)} HTVA)`:""}.`:"";
+      devis=[{fournisseur:doc.fournisseur||x.fournisseur,ref:str(x.ref||doc.reference),objet:x.objet||clip(el.postes.map(q=>q.libelle).join(", "),80),date:doc.date||x.date,validite:doc.validite||x.validite,htva:partH!=null?r2c(partH):x.htva,tva:doc.tva||x.tva,statut:"Reçu",postes,technique:str(x.technique),conditions:str(x.conditions),note:[communNote,str(x.note)].filter(Boolean).join("\n")}]}
+    const dv0=devis[0],jTxt=dv0&&doc.nature==="devis"?`Devis ${dv0.fournisseur}${dv0.ref?" n° "+dv0.ref:""}${dv0.date&&date(dv0.date)?" du "+fmtD(dv0.date):""} reçu : ${partH!=null?fmtEur(r2c(partH))+" HTVA":"montant à vérifier"}${multi&&doc.totalHtva!=null?` (part d'un devis commun de ${fmtEur(doc.totalHtva)} HTVA)`:""}.`:str(p.journal)||"Inspection IA des documents.";
+    const ech=date(p.echeance);
+    return{titre:str(el.titre||p.titre)||elTitle(el),statut:PSTATUTS.includes(p.statut)?p.statut:(doc.nature==="devis"?"Devis en cours":"Idée"),priorite:PRIOS.includes(p.priorite)?p.priorite:"Moyenne",lot:LOTS.includes(p.lot)?p.lot:"",localisation:str(p.localisation),budget:num(partT!=null?partT:p.budget),echeance:ech&&ech!==date(doc.validite)?ech:"",resume:str(p.resume)||(doc.nature==="devis"?"":postesTxt),prochaine:str(p.prochaine),
+      devis:devis.map(x=>({id:uid(),fournisseur:str(x.fournisseur),ref:str(x.ref),objet:str(x.objet),date:date(x.date),validite:date(x.validite),htva:num(x.htva),tva:["6","21","0"].includes(String(x.tva))?String(x.tva):"21",statut:DSTATUTS.includes(x.statut)?x.statut:"Reçu",postes:Array.isArray(x.postes)?x.postes:[],technique:str(x.technique),conditions:str(x.conditions),note:str(x.note)})),
       taches:(Array.isArray(p.taches)?p.taches:[]).filter(t=>typeof t==="string"&&t.trim()).map(t=>({id:uid(),txt:t.trim(),fait:false,date:""})),
-      journal:[{id:uid(),date:today(),type:"Recherche",texte:["Inspection IA des documents.",str(p.journal),commun,...(res.manques||[]).length?["À compléter : "+res.manques.join(" ; ")]:[]].filter(Boolean).join("\n"),lien:""}],
+      journal:[{id:uid(),date:today(),type:"Recherche",texte:jTxt+"\n(Fiche créée par inspection IA des documents.)",lien:""},...manquesJ],
       calculs:[],liens:[],fichiers:[],createdAt:new Date().toISOString()}}
   const it=el.intervention,typeId=el.typeId==="__new"?ctx.newTypeId||"std-libre":el.typeId,t=typeById(typeId);
   const fieldsOf=el.typeId==="__new"?ctx.ntChamps||[]:t.champs;
@@ -1318,7 +1358,7 @@ function inspStep2(m){
 }
 function inspPreview(d,e,nt){
   const rows=[];
-  if(e.cible==="projet"){rows.push(["Lot",d.lot],["Statut",d.statut],["Priorité",d.priorite],["Budget",d.budget&&fmtEur(nb(d.budget))],["Résumé",clip(d.resume,240)],["Prochaine étape",d.prochaine]);d.devis.forEach(x=>rows.push(["Devis",`${x.fournisseur} — ${x.htva?fmtEur(nb(x.htva))+" HTVA, TVA "+x.tva+" %":"montant ?"}${x.note?" — "+x.note:""}`]));d.taches.forEach(x=>rows.push(["Tâche",x.txt]))}
+  if(e.cible==="projet"){rows.push(["Lot",d.lot],["Statut",d.statut],["Priorité",d.priorite],["Budget",d.budget&&fmtEur(nb(d.budget))],["Objectif et contraintes",d.resume],["Prochaine étape",d.prochaine]);d.devis.forEach(x=>{rows.push(["Devis",`${x.fournisseur}${x.ref?" n° "+x.ref:""} — ${x.objet||""} — ${x.htva?fmtEur(nb(x.htva))+" HTVA, TVA "+x.tva+" %":"montant ?"}`]);(x.postes||[]).forEach(q=>rows.push(["· poste",`${q.libelle}${q.htva!==""&&q.htva!=null?" — "+fmtEur(nb(q.htva)):""}${q.opt?" (option)":""}`]));x.technique&&rows.push(["Spécifications",x.technique]);x.conditions&&rows.push(["Conditions",x.conditions]);x.note&&rows.push(["Remarques",x.note])});d.taches.forEach(x=>rows.push(["Tâche",x.txt]))}
   else{const t=e.typeId==="__new"?{champs:nt?.champs||[]}:typeById(d.typeId);rows.push(["Lot",d.lot],["Statut",d.statut],["Dates",[fmtD(d.dateDebut),fmtD(d.dateFin)].filter(Boolean).join(" → ")],["Exécutant",[d.executant,d.bce].filter(Boolean).join(" · ")],["Coût TVAC",d.cout&&fmtEur(nb(d.cout))],["Garantie",fmtD(d.garantie)],["Description",clip(d.description,240)]);
     Object.entries(d.champs).forEach(([k,v])=>rows.push([(t.champs.find(x=>x.k===k)||{}).l||k,v===true?"oui":v]));d.libres.forEach(x=>rows.push([x.label+" (champ libre)",x.valeur]))}
   return `<dl class="kv">${rows.filter(x=>x[1]).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`}
