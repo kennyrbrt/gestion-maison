@@ -685,7 +685,7 @@ async function importJson(file){
   let n=0,ko=0;for(const d of docs){try{await S.db.doc(d.path).set(d.data);n++;if(n%25===0)toast(`${n} / ${docs.length}…`,1200)}catch{ko++}}
   toast(`${n} élément(s) importé(s)${ko?`, ${ko} en échec`:""}.`,5000);S.editor=null;render()}
 async function exportJson(){
-  const docs=[];COLS.forEach(c=>list(c).forEach(d=>{const {id,...data}=d;docs.push({path:c+"/"+id,data})}));
+  const docs=[];[...COLS,"discussions"].forEach(c=>list(c).forEach(d=>{const {id,...data}=d;docs.push({path:c+"/"+id,data})}));
   [["bien",S.bien],["financement",S.fin],["plan",S.plan]].forEach(([k,v])=>{if(v&&Object.keys(v).length)docs.push({path:"settings/"+k,data:v})});
   const out={format:"carnet-technique-maison",version:2,exporte:new Date().toISOString(),docs};
   try{await S.downloads.save({filename:`carnet_maison_${today()}.json`,data:JSON.stringify(out,null,2)});toast("Export prêt")}catch(e){if(e.code!=="declined")toast("Export impossible.")}
@@ -791,7 +791,7 @@ function plistHtml(){
   return `<p class="note" style="margin:0;padding:8px 12px">${all.length} projet(s)${tot?` · ${fmtEur(Math.round(tot))} TVAC chiffrés`:""}</p>`+(act.length?tree(act):`<div class="empty">Aucun projet actif.</div>`)+(arch.length?`<details style="margin-top:12px"><summary class="note" style="cursor:pointer;padding:8px 0">Terminés et abandonnés (${arch.length})</summary>${tree(arch)}</details>`:"");
 }
 function vProjets(){
-  return `<div class="spread"><h2>Projets</h2><div class="row"><button class="btn" data-act="openFin">Dossier de financement</button>${S.sample?`<button class="btn" data-act="inspect" data-id="projet">Depuis des documents (IA)</button>`:""}<button class="btn primary" data-act="newProjet">Nouveau projet</button></div></div>
+  return `<div class="spread"><h2>Projets</h2><div class="row"><button class="btn" data-act="openFin">Dossier de financement</button>${S.sample?`<button class="btn" data-act="paOpen">Discuter d'un projet (IA)</button><button class="btn" data-act="inspect" data-id="projet">Depuis des documents (IA)</button>`:""}<button class="btn primary" data-act="newProjet">Nouveau projet</button></div></div>
   <p class="note" style="margin-top:-4px">Travaux envisagés ou planifiés : recherches, devis, calculs et décisions, pour reprendre un sujet là où vous l'aviez laissé. Une fois réalisé, un projet devient une intervention du DIU.</p>
   <div class="row" role="tablist" style="margin:6px 0 12px"><button class="btn small ${S.pview!=="plan"?"primary":""}" data-act="pview" data-id="liste" role="tab" aria-selected="${S.pview!=="plan"}">Liste</button><button class="btn small ${S.pview==="plan"?"primary":""}" data-act="pview" data-id="plan" role="tab" aria-selected="${S.pview==="plan"}">Plan pluriannuel</button></div>
   ${S.pview==="plan"?vPlan():`<div class="toolbar"><input type="search" placeholder="Rechercher (titre, notes, artisan…)" value="${esc(S.filter.pq||"")}" data-filter="pq" aria-label="Rechercher un projet">
@@ -872,7 +872,7 @@ function edProjet(){
   const d=S.editor.draft,ints=list("interventions").filter(i=>i.projetId===S.editor.id);
   return `<div class="editor-head"><a href="#projets" data-act="cancel">← Projets</a>
    <div class="spread"><h2>${S.editor.isNew?"Nouveau projet":esc(d.titre||"Projet")}</h2><div class="row"><span class="pill ${PSTAT_CLS[d.statut]||"neutral"}">${esc(d.statut||"Idée")}</span>${S.downloads?`<button class="btn small" data-act="pdfProjet">Dossier PDF</button>`:""}</div></div></div>
-  <div class="card section"><div class="hd"><h3>Où j'en suis</h3><div class="row">${S.sample?`<button class="btn small" data-act="projImport" title="Coller une conversation, un mail, des notes : l'IA les range dans le projet">Ajouter depuis un texte (IA)</button><button class="btn small" data-act="projSynth">Synthèse IA</button>`:""}</div></div>
+  <div class="card section"><div class="hd"><h3>Où j'en suis</h3><div class="row">${S.sample?`<button class="btn small primary" data-act="paOpen" data-id="${esc(S.editor.id)}">Assistant${(paFor(S.editor.id)?.chat||[]).length?` (${paFor(S.editor.id).chat.filter(m=>m.role==="user").length})`:""}</button><button class="btn small" data-act="projImport" title="Coller une conversation, un mail, des notes : l'IA les range dans le projet">Ajouter depuis un texte (IA)</button><button class="btn small" data-act="projSynth">Synthèse IA</button>`:""}</div></div>
    <div id="p_reprise">${repriseHtml(d)}</div>
    <div class="form" style="margin-top:10px">${fld("Prochaine étape","prochaine",d.prochaine,{full:true,ph:"ex. Relancer Excellence Carrelage pour le devis révisé"})}</div></div>
   <div class="card section"><h3>Général</h3><div class="form">
@@ -961,6 +961,197 @@ ${txt.slice(0,30000)}`,{modelTier:"default"});
       catch(e){go.disabled=false;st.textContent=e.code==="not_granted"?"IA non autorisée sur cette page.":"L'analyse a échoué ("+(e.code||"erreur")+"). Réessayez, ou raccourcissez le texte."}}})}
 
 /* ---- passage en intervention ---- */
+/* ---------- Assistant projet : discussion libre puis remplissage du dossier ---------- */
+const PA={el:null,d:null,busy:false,ctl:null,mode:"chat",fill:null};
+const PA_CSS=`.pa-ov{position:fixed;inset:0;z-index:45;background:var(--bg);display:flex;flex-direction:column;color:var(--ink)}
+.pa-ov header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--surface)}
+.pa-ov header h2{margin:0;font-size:1.05rem;flex:1;min-width:180px}
+.pa-body{flex:1;overflow:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.pa-in{width:100%;max-width:860px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+.pa-m{padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);line-height:1.45;font-size:.95rem}
+.pa-m.u{align-self:flex-end;background:var(--surface-2);max-width:85%;white-space:pre-wrap}
+.pa-m.a{align-self:flex-start;max-width:100%}
+.pa-m.e{border-color:var(--bad);color:var(--bad)}
+.pa-m p{margin:0 0 6px}.pa-m p:last-child{margin:0}.pa-m ul,.pa-m ol{margin:4px 0 6px;padding-left:20px}.pa-m h4{margin:8px 0 4px;font-size:.95rem}
+.pa-ov footer{display:flex;gap:8px;align-items:flex-end;padding:10px 14px;border-top:1px solid var(--line);background:var(--surface)}
+.pa-ov footer textarea{flex:1;min-height:44px;max-height:40vh;resize:vertical}
+.pa-chips{display:flex;flex-wrap:wrap;gap:6px}
+.pa-chips button{font:inherit;font-size:.88rem;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:99px;padding:6px 12px;cursor:pointer}
+.pa-rv{display:grid;grid-template-columns:24px 170px 1fr;gap:8px 10px;align-items:start;padding:8px 0;border-top:1px solid var(--line)}
+.pa-rv input[type=checkbox]{width:20px;height:20px;margin-top:8px}
+.pa-rv .cur{font-size:.82rem;color:var(--muted);margin-top:4px}
+@media (max-width:640px){.pa-rv{grid-template-columns:24px 1fr}.pa-rv>.v{grid-column:2}}`;
+function mdLite(t){
+  const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g,"$1<i>$2</i>");
+  let out="",list=null;const close=()=>{if(list){out+=`</${list}>`;list=null}};
+  for(const raw of String(t||"").split("\n")){const l=raw.trimEnd();let m;
+    if(m=/^\s*[-*•]\s+(.*)$/.exec(l)){if(list!=="ul"){close();out+="<ul>";list="ul"}out+=`<li>${inl(m[1])}</li>`}
+    else if(m=/^\s*\d+[.)]\s+(.*)$/.exec(l)){if(list!=="ol"){close();out+="<ol>";list="ol"}out+=`<li>${inl(m[1])}</li>`}
+    else if(m=/^#{1,4}\s+(.*)$/.exec(l)){close();out+=`<h4>${inl(m[1])}</h4>`}
+    else if(!l.trim())close();
+    else{close();out+=`<p>${inl(l)}</p>`}}
+  close();return out}
+const paProj=pid=>pid?(S.editor?.kind==="projet"&&S.editor.id===pid?S.editor.draft:S.data.projets?.[pid])||null:null;
+const paFor=pid=>list("discussions").filter(d=>d.projetId===pid).sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""))[0]||null;
+const paFree=()=>list("discussions").filter(d=>!paProj(d.projetId)&&(d.chat||[]).length).sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));
+function paContext(){
+  const b=S.bien||{},pid=PA.d.projetId,p=paProj(pid);
+  const bien=BIEN_CHAMPS.map(([k,l])=>b[k]?`${l} : ${b[k]}`:"").filter(Boolean).join(" ; ")||"non renseigné";
+  const autres=list("projets").filter(x=>x.id!==pid).slice(0,40).map(x=>{const m=projTotal(x).m;return `- ${x.titre||"?"} [${x.categorie||x.lot||"?"}] ${x.statut||""}${m!=null?", "+Math.round(m)+" € TVAC":""}${pParent(x)?" (sous-projet de "+pParent(x).titre+")":""}`}).join("\n")||"aucun";
+  const ints=list("interventions").sort((a,c)=>(c.dateDebut||"").localeCompare(a.dateDebut||"")).slice(0,40).map(i=>`- ${i.dateDebut||"?"} ${i.titre||"?"} [${i.lot||"?"}]${i.executant?" par "+i.executant:""}`).join("\n")||"aucune";
+  return `LA MAISON : ${bien}
+${p?`PROJET EN DISCUSSION (dossier actuel) :\n${projText({...p,id:pid},9000)}`:"PROJET EN DISCUSSION : nouveau, aucun dossier encore."}
+AUTRES PROJETS DU CARNET :\n${autres}
+TRAVAUX DÉJÀ RÉALISÉS (DIU, les plus récents) :\n${ints}`.slice(0,22000)}
+const paHist=(n=24)=>(PA.d.chat||[]).filter(m=>m.role==="user"||m.role==="assistant").slice(-n).map(m=>`${m.role==="user"?"PROPRIÉTAIRE":"ASSISTANT"} : ${clip(m.text,3000)}`).join("\n\n");
+function paPrompt(q){
+  return `Tu es le conseiller travaux du carnet technique d'une maison en Belgique. Tu discutes avec le propriétaire (ingénieur électromécanicien, à l'aise avec la technique) d'un projet de travaux. Ton rôle : comprendre le besoin, l'aiguiller vers des solutions, faire mûrir l'idée, puis l'aider à constituer le dossier du projet.
+
+MÉTHODE
+- Cerne l'objectif, l'existant, les contraintes (budget, calendrier, occupation, technique, réglementaire) en posant 1 à 3 questions précises à la fois, jamais un long questionnaire.
+- Propose des pistes comparées : principe, avantages, limites, ordre de grandeur de coût (toujours présenté comme une estimation à confirmer par devis), durée de vie, impact énergétique ; recommande dès que tu as assez d'éléments, en disant pourquoi.
+- Tiens compte de ce qui a déjà été dit : choix faits, pistes écartées, découvertes, contraintes. Ne repose pas une question déjà tranchée.
+- Signale ce qui compte : permis d'urbanisme, PEB, RGIE, amiante dans le bâti ancien, TVA 6 %, primes (à vérifier auprès de la source officielle, elles changent), ordre logique des travaux et liens avec les autres projets et travaux déjà réalisés listés ci-dessous.
+- N'invente aucun fait sur la maison : appuie-toi sur le contexte, et demande ce qui manque.
+- Quand l'objectif, la solution retenue et les principales contraintes sont clairs, dis-le en une phrase et propose de cliquer sur « Remplir le dossier ».
+- Français de Belgique, ton direct, 250 mots au plus sauf demande explicite ; listes « - » et **gras** autorisés, pas de tableau.
+
+${paContext()}
+
+DISCUSSION JUSQU'ICI :
+${paHist()||"(début de la discussion)"}
+
+NOUVEAU MESSAGE DU PROPRIÉTAIRE :
+${q}
+
+Réponds directement à ce dernier message.`}
+function paFillPrompt(){
+  const p=paProj(PA.d.projetId);
+  return `Tu prépares la mise à jour du dossier d'un projet de travaux à partir d'une discussion entre le propriétaire d'une maison (Belgique) et son conseiller.
+
+DOSSIER ACTUEL :
+${p?projText(p,8000):"nouveau projet, dossier vide"}
+
+DISCUSSION :
+${paHist(60)}
+
+RÈGLES
+- Uniquement ce qui a été dit, choisi ou découvert dans la discussion ; n'invente rien.
+- Pour un champ simple, mets null s'il n'y a rien de nouveau ou si la valeur actuelle reste juste ; sinon la nouvelle valeur complète.
+- "resume" (Objectif et contraintes) : 2 à 4 phrases, l'objectif puis les contraintes et exclusions retenues. Pas de liste de prix.
+- "journal" : une entrée par décision avec sa raison (type « Décision »), piste écartée et pourquoi (« Décision »), découverte ou information technique utile (« Recherche »), idée à creuser (« Idée »), question encore ouverte (« Question »). Une ou deux phrases chacune, sans redire ce qui figure déjà au dossier.
+- "taches" : actions concrètes à faire (demander des devis, mesurer, vérifier…), sans doublon avec le dossier.
+- "calculs" : un calcul de rentabilité seulement si l'investissement et l'économie annuelle ont été chiffrés dans la discussion (montants TVAC en euros).
+- "budget" : montant TVAC seulement si un budget a été fixé ou estimé dans la discussion.
+- Catégories possibles : ${pCats().join(", ")}. Lots : ${LOTS.join(", ")}. Statuts : ${PSTATUTS.join(", ")}. Priorités : ${PRIOS.join(", ")}.
+
+Réponds UNIQUEMENT par ce JSON :
+{"titre":null,"categorie":null,"lot":null,"priorite":null,"statut":null,"localisation":null,"budget":null,"echeance":null,"resume":null,"prochaine":null,"tags":null,
+ "taches":[""],"journal":[{"type":"Décision|Recherche|Idée|Question|Contact / artisan|Note","texte":""}],
+ "calculs":[{"titre":"","inv":null,"primes":null,"eco":null,"coutAn":null,"duree":null,"hausse":null,"note":"hypothèses"}],
+ "resumeDiscussion":"2 phrases sur ce qui a été décidé"}`}
+async function paSave(){const d=PA.d;if(!d||!(d.chat||[]).length)return;d.updatedAt=new Date().toISOString();
+  if(!d.titre){const f=d.chat.find(m=>m.role==="user");d.titre=clip(f?f.text.replace(/\s+/g," "):"Discussion",70)}
+  const {id,...data}=d;try{await S.db.collection("discussions").doc(id).set(data)}catch{}}
+function openPA(pid){
+  if(!S.sample){toast("IA indisponible ici.");return}
+  if(!document.getElementById("pa_css")){const s=document.createElement("style");s.id="pa_css";s.textContent=PA_CSS;document.head.appendChild(s)}
+  const ex=pid?paFor(pid):null;
+  PA.d=ex?clone(ex):{id:S.db.collection("discussions").doc().id,projetId:pid||null,titre:pid?(paProj(pid)?.titre||""):"",chat:[],createdAt:new Date().toISOString()};
+  PA.mode=pid||PA.d.chat.length||!paFree().length?"chat":"pick";PA.fill=null;
+  closePA();const el=document.createElement("div");el.className="pa-ov";el.setAttribute("role","dialog");el.setAttribute("aria-modal","true");el.setAttribute("aria-label","Assistant projet");document.body.appendChild(el);PA.el=el;
+  document.body.style.overflow="hidden";
+  el.addEventListener("click",paClick);el.addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&e.target.id==="pa_q"){e.preventDefault();paSend()}if(e.key==="Escape"&&!PA.busy)closePA()});
+  paRender()}
+function closePA(){if(PA.ctl)PA.ctl.abort();if(PA.el){PA.el.remove();PA.el=null;document.body.style.overflow=""}}
+function paRender(){
+  const el=PA.el;if(!el)return;const d=PA.d,p=paProj(d.projetId),n=d.chat.filter(m=>m.role==="user").length;
+  el.innerHTML=`<header><h2>Assistant projet<span class="note" style="font-weight:400"> — ${esc(p?p.titre||"Projet":d.titre||"nouvelle discussion")}</span></h2>
+    ${PA.mode==="chat"&&n?`<button class="btn small primary" data-pa="fill" ${PA.busy?"disabled":""}>${p?"Mettre à jour le dossier":"Remplir le dossier"}</button>`:""}
+    ${PA.mode==="chat"&&!p?`<button class="btn small" data-pa="new">Nouvelle discussion</button>`:""}
+    ${PA.mode==="chat"&&n?`<button class="btn small" data-pa="clear">Effacer</button>`:""}
+    <button class="btn small" data-pa="close">Fermer</button></header>
+   <div class="pa-body" id="pa_body"><div class="pa-in" id="pa_in"></div></div>
+   ${PA.mode==="chat"?`<footer><textarea id="pa_q" rows="2" placeholder="Une idée, une contrainte, une question…" title="Ctrl+Entrée pour envoyer" aria-label="Message"></textarea><button class="btn primary" data-pa="send">${PA.busy?"Stop":"Envoyer"}</button></footer>`:""}`;
+  if(PA.mode==="pick")return paPick();if(PA.mode==="fill")return paFillView();
+  paMsgs();const q=$("#pa_q",el);q&&q.focus()}
+function paPick(){const L=paFree();
+  $("#pa_in",PA.el).innerHTML=`<p class="note">Reprendre une discussion en cours ou en commencer une nouvelle.</p>
+   <button class="btn primary" data-pa="new">Nouvelle discussion</button>
+   <div class="list">${L.map(x=>`<button class="item" data-pa="resume" data-id="${esc(x.id)}"><span class="stripe" style="background:var(--line)"></span><span><span class="t">${esc(x.titre||"Discussion")}</span><span class="s"><span>${x.chat.length} message(s)</span><span>${esc(fmtD((x.updatedAt||"").slice(0,10)))}</span></span></span></button>`).join("")}</div>`}
+function paMsgs(live){
+  const box=$("#pa_in",PA.el);if(!box)return;const d=PA.d,p=paProj(d.projetId);
+  const chips=p?["Quelles options s'offrent à moi ?","Qu'est-ce qui manque au dossier ?","Quels risques ou contraintes ai-je oubliés ?","Prépare mes questions pour les entrepreneurs"]:["Je veux isoler une toiture plate","Je pense remplacer mon chauffage","J'aimerais aménager le jardin","Aide-moi à prioriser mes travaux"];
+  box.innerHTML=(d.chat.length?"":`<div class="pa-m a"><p>${p?`Parlons de « ${esc(p.titre||"ce projet")} ». Je connais son dossier : posez une question, décrivez ce qui a changé ou demandez des pistes.`:"Décrivez le projet qui vous trotte en tête, même flou : ce que vous voulez améliorer, ce qui vous gêne aujourd'hui, vos contraintes. Je vous aide à explorer les solutions, puis je remplis le dossier quand l'idée est mûre."}</p></div><div class="pa-chips">${chips.map(c=>`<button data-pa="chip">${esc(c)}</button>`).join("")}</div>`)
+    +d.chat.map(m=>m.role==="user"?`<div class="pa-m u">${esc(m.text)}</div>`:m.role==="error"?`<div class="pa-m e">${esc(m.text)}</div>`:`<div class="pa-m a">${mdLite(m.text)}</div>`).join("")
+    +(PA.busy?`<div class="pa-m a" aria-live="polite">${live?mdLite(live):`<span class="note">Réflexion…</span>`}</div>`:"");
+  const b=$("#pa_body",PA.el);b.scrollTop=b.scrollHeight}
+async function paSend(text){
+  if(PA.busy){PA.ctl&&PA.ctl.abort();return}
+  const ta=$("#pa_q",PA.el),q=(text||ta?.value||"").trim();if(!q)return;
+  const prompt=paPrompt(q);PA.d.chat.push({role:"user",text:q,date:new Date().toISOString()});if(ta)ta.value="";
+  PA.busy=true;PA.ctl=new AbortController();paRender();paMsgs("");let acc="";
+  const onText=o=>{acc=typeof o==="string"?acc+o:(o&&typeof o.text==="string"?o.text:acc);paMsgs(acc)};
+  try{let r;try{r=await S.sample(prompt,{modelTier:"complex",signal:PA.ctl.signal,onText})}catch(e){if(e?.code==="upstream_error"||e?.code==="rate_limited"){acc="";r=await S.sample(prompt,{modelTier:"default",signal:PA.ctl.signal,onText})}else throw e}
+    PA.d.chat.push({role:"assistant",text:String((r&&r.text)||acc||"(réponse vide)").trim(),date:new Date().toISOString()})}
+  catch(e){if(e?.code==="cancelled"||PA.ctl?.signal.aborted){if(acc.trim())PA.d.chat.push({role:"assistant",text:acc.trim()+"\n\n(réponse interrompue)",date:new Date().toISOString()})}
+    else PA.d.chat.push({role:"error",text:"L'assistant n'a pas pu répondre : "+(e?.code==="not_granted"?"IA non autorisée ici.":e?.code==="rate_limited"?"service saturé, réessayez dans un instant.":e?.message||"erreur"),date:new Date().toISOString()})}
+  finally{PA.busy=false;PA.ctl=null;PA.d.chat=PA.d.chat.slice(-200);await paSave();paRender()}}
+async function paClick(e){
+  const b=e.target.closest("[data-pa]");if(!b)return;const a=b.dataset.pa;
+  if(a==="close"){if(PA.busy)PA.ctl?.abort();return closePA()}
+  if(a==="send")return paSend();
+  if(a==="chip")return paSend(b.textContent);
+  if(a==="new"){PA.d={id:S.db.collection("discussions").doc().id,projetId:null,titre:"",chat:[],createdAt:new Date().toISOString()};PA.mode="chat";return paRender()}
+  if(a==="resume"){const x=S.data.discussions?.[b.dataset.id];if(x){PA.d=clone(x);PA.mode="chat";paRender()}return}
+  if(a==="clear"){if(await confirmBox("Effacer cette discussion ?","Effacer")){try{await S.db.collection("discussions").doc(PA.d.id).delete()}catch{}PA.d={...PA.d,chat:[],titre:paProj(PA.d.projetId)?.titre||""};paRender()}return}
+  if(a==="fill")return paFillRun();
+  if(a==="back"){PA.mode="chat";return paRender()}
+  if(a==="apply")return paApply()}
+async function paFillRun(){
+  PA.mode="fill";PA.fill={loading:true};paRender();
+  const prompt=paFillPrompt();
+  try{let r;try{r=await S.sample.json(prompt,{modelTier:"complex"})}catch(e){if(e?.code==="upstream_error"||e?.code==="rate_limited")r=await S.sample.json(prompt,{modelTier:"default"});else throw e}
+    PA.fill={res:r&&typeof r==="object"?r:{}}}
+  catch(e){PA.fill={err:e?.code==="not_granted"?"IA non autorisée ici.":"La préparation du dossier a échoué ("+(e?.code||e?.message||"erreur")+"). Réessayez."}}
+  if(PA.el&&PA.mode==="fill")paRender()}
+const PA_FIELDS=[["titre","Titre","text"],["categorie","Catégorie","text"],["lot","Lot","lot"],["priorite","Priorité","prio"],["statut","Statut","statut"],["localisation","Localisation","text"],["budget","Budget TVAC (€)","num"],["echeance","Échéance souhaitée","date"],["resume","Objectif et contraintes","area"],["prochaine","Prochaine étape","area"],["tags","Mots-clés","text"]];
+function paFillView(){
+  const box=$("#pa_in",PA.el),F=PA.fill||{},p=paProj(PA.d.projetId)||{};
+  if(F.loading){box.innerHTML=`<p class="note" role="status">Je relis la discussion et prépare le dossier…</p>`;return}
+  if(F.err){box.innerHTML=`<p class="note" style="color:var(--bad)">${esc(F.err)}</p><div class="row"><button class="btn" data-pa="back">← Retour à la discussion</button><button class="btn primary" data-pa="fill">Réessayer</button></div>`;return}
+  const r=F.res,s=v=>v==null?"":String(v).trim(),okDate=v=>/^\d{4}-\d\d-\d\d$/.test(s(v));
+  const val=(k,t)=>{let v=s(r[k]);if(t==="lot"&&!LOTS.includes(v))v="";if(t==="prio"&&!PRIOS.includes(v))v="";if(t==="statut"&&!PSTATUTS.includes(v))v="";if(t==="num"){const n=nb(v);v=n==null?"":String(Math.round(n))}if(t==="date"&&!okDate(v))v="";return v};
+  const rows=PA_FIELDS.map(([k,l,t])=>({k,l,t,v:val(k,t),cur:s(p[k])})).filter(x=>x.v&&x.v!==x.cur);
+  const low=x=>s(x).toLowerCase(),hasT=new Set((p.taches||[]).map(t=>low(t.txt))),hasJ=new Set((p.journal||[]).map(j=>low(j.texte))),hasC=new Set((p.calculs||[]).map(c=>low(c.titre)));
+  const tk=[...new Set((Array.isArray(r.taches)?r.taches:[]).map(s).filter(t=>t&&!hasT.has(t.toLowerCase())))],jr=(Array.isArray(r.journal)?r.journal:[]).filter(j=>j&&s(j.texte)&&!hasJ.has(low(j.texte))),cl=(Array.isArray(r.calculs)?r.calculs:[]).filter(c=>c&&nb(c.inv)!=null&&nb(c.eco)!=null&&!hasC.has(low(c.titre||"Rentabilité")));
+  const inp=x=>x.t==="area"?`<textarea data-pv="${x.k}" rows="${Math.min(8,Math.max(2,Math.ceil(x.v.length/90)))}">${esc(x.v)}</textarea>`:x.t==="lot"||x.t==="prio"||x.t==="statut"?`<select data-pv="${x.k}">${(x.t==="lot"?LOTS:x.t==="prio"?PRIOS:PSTATUTS).map(o=>`<option ${o===x.v?"selected":""}>${esc(o)}</option>`).join("")}</select>`:x.k==="categorie"?`<input data-pv="${x.k}" list="pcats_dl2" value="${esc(x.v)}"><datalist id="pcats_dl2">${pCats().map(c=>`<option value="${esc(c)}">`).join("")}</datalist>`:`<input data-pv="${x.k}" type="${x.t==="date"?"date":"text"}" value="${esc(x.v)}">`;
+  const nothing=!rows.length&&!tk.length&&!jr.length&&!cl.length;
+  box.innerHTML=`<h3 style="margin:0">${p.titre||PA.d.projetId?"Mise à jour du dossier":"Nouveau dossier projet"}</h3>
+   ${r.resumeDiscussion?`<p class="note">${esc(r.resumeDiscussion)}</p>`:""}
+   <p class="note">Décochez ce que vous ne voulez pas reprendre et corrigez au besoin. Rien n'est enregistré avant votre validation dans la fiche du projet.</p>
+   ${nothing?`<p>Rien de nouveau à reporter dans le dossier pour l'instant.</p>`:""}
+   ${rows.length?`<div class="card section">${rows.map(x=>`<div class="pa-rv"><input type="checkbox" data-pk="${x.k}" checked aria-label="Reprendre ${esc(x.l)}"><b style="margin-top:8px">${esc(x.l)}</b><div class="v">${inp(x)}${x.cur?`<div class="cur">Actuel : ${esc(clip(x.cur,200))}</div>`:""}</div></div>`).join("")}</div>`:""}
+   ${tk.length?`<div class="card section"><h3>Tâches à ajouter</h3>${tk.map((t,i)=>`<label class="f check"><input type="checkbox" data-pt="${i}" checked> ${esc(t)}</label>`).join("")}</div>`:""}
+   ${jr.length?`<div class="card section"><h3>Entrées du journal</h3>${jr.map((j,i)=>`<label class="f check" style="align-items:flex-start"><input type="checkbox" data-pj="${i}" checked> <span><b>${esc(JTYPES.includes(j.type)?j.type:"Note")}</b> — ${esc(j.texte)}</span></label>`).join("")}</div>`:""}
+   ${cl.length?`<div class="card section"><h3>Calculs de rentabilité</h3>${cl.map((c,i)=>`<label class="f check" style="align-items:flex-start"><input type="checkbox" data-pc="${i}" checked> <span><b>${esc(c.titre||"Rentabilité")}</b> — investissement ${fmtEur(nb(c.inv))}${nb(c.primes)?", primes "+fmtEur(nb(c.primes)):""}, économie ${fmtEur(nb(c.eco))}/an${c.note?` <span class="note">(${esc(c.note)})</span>`:""}</span></label>`).join("")}</div>`:""}
+   <div class="row" style="justify-content:space-between"><button class="btn" data-pa="back">← Retour à la discussion</button>${nothing?"":`<button class="btn primary" data-pa="apply">${PA.d.projetId&&paProj(PA.d.projetId)?"Reporter dans le dossier":"Créer le dossier projet"}</button>`}</div>`;
+  PA.fill.lists={tk,jr,cl}}
+async function paApply(){
+  const el=PA.el,r=PA.fill.res,{tk,jr,cl}=PA.fill.lists,pid=PA.d.projetId&&paProj(PA.d.projetId)?PA.d.projetId:null;
+  const vals={};el.querySelectorAll("[data-pk]").forEach(c=>{if(c.checked){const k=c.dataset.pk,f=el.querySelector(`[data-pv="${k}"]`);if(f&&f.value.trim())vals[k]=f.value.trim()}});
+  const T=[...el.querySelectorAll("[data-pt]")].filter(c=>c.checked).map(c=>tk[+c.dataset.pt]),J=[...el.querySelectorAll("[data-pj]")].filter(c=>c.checked).map(c=>jr[+c.dataset.pj]),C=[...el.querySelectorAll("[data-pc]")].filter(c=>c.checked).map(c=>cl[+c.dataset.pc]);
+  if(pid){if(!(S.editor?.kind==="projet"&&S.editor.id===pid)){if(S.editor&&S.editor.dirty&&!(await confirmBox("Quitter la fiche en cours sans l'enregistrer ?","Quitter")))return;location.hash="projets";openEditor("projet",pid)}}
+  else{location.hash="projets";newEditor("projet",{titre:"",statut:"Idée",priorite:"Moyenne",categorie:"",lot:"",journal:[],devis:[],calculs:[],taches:[],liens:[],fichiers:[],createdAt:new Date().toISOString()});PA.d.projetId=S.editor.id}
+  const d=S.editor.draft;Object.assign(d,vals);
+  const n=nb(String(r.duree??"")),num=v=>{const x=nb(v);return x==null?"":String(Math.round(x*100)/100)};
+  d.taches=[...(d.taches||[]),...T.map(t=>({id:uid(),txt:t,fait:false,date:""}))];
+  d.journal=[...J.map(j=>({id:uid(),date:today(),type:JTYPES.includes(j.type)?j.type:"Note",texte:String(j.texte).trim(),lien:""})),...(d.journal||[])];
+  if(J.length||Object.keys(vals).length)d.journal.unshift({id:uid(),date:today(),type:"Note",texte:`Dossier ${pid?"mis à jour":"créé"} depuis la discussion avec l'assistant${r.resumeDiscussion?" : "+String(r.resumeDiscussion).trim():"."}`,lien:""});
+  d.calculs=[...(d.calculs||[]),...C.map(c=>({id:uid(),kind:"fin",titre:String(c.titre||"Rentabilité"),devis:"",inv:num(c.inv),primes:num(c.primes),eco:num(c.eco),coutAn:num(c.coutAn),duree:num(c.duree)||"20",hausse:num(c.hausse),taux:"3",note:String(c.note||"")}))];
+  S.editor.dirty=true;PA.d.titre=d.titre||PA.d.titre;await paSave();closePA();render();window.scrollTo(0,0);
+  toast(pid?"Dossier mis à jour depuis la discussion : relisez puis enregistrez.":"Dossier créé depuis la discussion : relisez puis enregistrez.",5000)}
+
 /* Regroupement : enregistre le projet ouvert puis rattache/détache un autre projet, ou crée un sous-projet */
 async function projSaveOpen(){const ed=S.editor,d=clone(ed.draft);if(!d.titre){toast("Donnez d'abord un titre au projet.");return false}
   d.updatedAt=new Date().toISOString();delete d.id;try{await S.db.collection("projets").doc(ed.id).set(d);ed.isNew=false;return true}catch(e){toast("Enregistrement impossible : "+(e.message||e));return false}}
@@ -1483,6 +1674,7 @@ document.addEventListener("click",async e=>{
     case "copyFin":await copyFin();break;
     case "finNoteAi":await finNoteAi();break;
     case "pview":S.pview=id;render();break;
+    case "paOpen":openPA(id||null);break;
     case "pfReset":PF_KEYS.forEach(k=>delete S.filter[k]);render();break;
     case "newSubProjet":await projSub();break;
     case "detachProj":await projLink(id,"");break;
@@ -1524,7 +1716,7 @@ function onField(e){
 document.addEventListener("input",onField);
 document.addEventListener("change",e=>{if(e.target.dataset.actChange==="attachProj"){const v=e.target.value;if(v)projLink(v,S.editor?.id);return}if(e.target.dataset.importjson){const f=e.target.files[0];e.target.value="";if(f)importJson(f);return}if(e.target.dataset.up){uploadFiles(e.target.dataset.up,[...e.target.files]);return}onField(e)});
 function route(){
-  if($("#modalRoot").innerHTML)closeModal();
+  if($("#modalRoot").innerHTML)closeModal();closePA();
   const v=(location.hash||"#accueil").slice(1);const nv=VIEWS.some(x=>x[0]===v)?v:"accueil";
   if(S.editor&&!(S.editor.inline&&S.editor.kind===nv))S.editor=null;
   S.view=nv;render();
@@ -1540,6 +1732,7 @@ window.addEventListener("hashchange",()=>{route();window.scrollTo(0,0)});
   if(!db){render();return}
   const ready=()=>{if(S.loaded.size>=COLS.length+1&&!S.editor)render();else if(S.editor&&!["bien"].includes(S.editor.kind))renderTabs()};
   COLS.forEach(c=>db.collection(c).onSnapshot(snap=>{const m={};snap.docs.forEach(d=>m[d.id]={id:d.id,...d.data()});S.data[c]=m;S.loaded.add(c);ready()},err=>toast("Connexion à la base interrompue : rechargez la page.",5000)));
+  db.collection("discussions").onSnapshot(snap=>{const m={};snap.docs.forEach(d=>m[d.id]={id:d.id,...d.data()});S.data.discussions=m},()=>{});
   db.doc("settings/bien").onSnapshot(d=>{S.bien=d.exists?clone(d.data()):{};S.loaded.add("bien");ready()},()=>{});
   db.doc("settings/plan").onSnapshot(d=>{if(d.exists&&!planSaveT)S.plan=clone(d.data())},()=>{});
   db.doc("settings/financement").onSnapshot(d=>{S.fin=d.exists?clone(d.data()):null},()=>{});
