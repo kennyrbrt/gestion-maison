@@ -1173,14 +1173,22 @@ ${docsDesc}
 ${ctx?`\nCONTEXTE DONNÉ PAR LE PROPRIÉTAIRE :\n${ctx.slice(0,6000)}\n`:""}
 RÈGLES : n'invente rien ; une donnée absente reste null ou vide ; dates au format AAAA-MM-JJ ; montants en nombre (euros), cout = total TVAC ; pour un devis, indique htva et le taux de TVA (6 % rénovation d'un logement de plus de 10 ans, sinon 21 %) quand ils figurent ; recopie les noms d'entreprise et numéros BCE exactement. La description doit être utile à une personne qui interviendra plus tard (ce qui a été fait, où, éléments cachés, risques, entretien).
 
+PLUSIEURS TRAVAUX DANS UN MÊME DOCUMENT : si un devis ou une facture regroupe des ensembles de travaux INDÉPENDANTS (qui pourraient être décidés, planifiés, financés ou réalisés séparément : ex. toiture + gouttières + fenêtre de toit, ou chaudière + adoucisseur), crée UN ÉLÉMENT PAR ENSEMBLE dans "elements", avec ses postes et sa part du montant. Ne découpe pas un ensemble cohérent (ex. dépose + fourniture + pose d'une même chaudière = un seul élément). Les frais communs à tous (échafaudage, déplacement, mise en décharge, remise globale) vont dans "document.fraisCommuns" et ne sont comptés dans aucun élément. Si tout forme un seul ensemble, renvoie un seul élément.
+
 Réponds UNIQUEMENT par ce JSON :
-{"cible":"intervention|projet","raison":"une phrase","confiance":0.0,
- "intervention":{"typeId":"","titre":"","lot":"","statut":"","dateDebut":"","dateFin":"","localisation":"","executant":"","bce":"","cout":null,"garantie":"","description":"","caches":"","risques":"","entretien":"","champs":{},"libres":[{"label":"","valeur":""}],"pieces":{}},
- "projet":{"titre":"","lot":"","statut":"","priorite":"","localisation":"","budget":null,"echeance":"","resume":"","prochaine":"","devis":[{"fournisseur":"","objet":"","date":"","validite":"","htva":null,"tva":"6|21|0","statut":"Reçu","note":""}],"taches":[""],"journal":""},
+{"raison":"une phrase","confiance":0.0,
+ "document":{"nature":"devis|facture|autre","fournisseur":"","bce":"","reference":"","date":"","validite":"","tva":"6|21|0","totalHtva":null,"totalTvac":null,"fraisCommuns":[{"libelle":"","htva":null}]},
+ "elements":[{
+   "cible":"intervention|projet",
+   "postes":[{"libelle":"","htva":null}],
+   "partHtva":null,"partTvac":null,
+   "intervention":{"typeId":"","titre":"","lot":"","statut":"","dateDebut":"","dateFin":"","localisation":"","executant":"","bce":"","cout":null,"garantie":"","description":"","caches":"","risques":"","entretien":"","champs":{},"libres":[{"label":"","valeur":""}],"pieces":{}},
+   "projet":{"titre":"","lot":"","statut":"","priorite":"","localisation":"","budget":null,"echeance":"","resume":"","prochaine":"","devis":[{"fournisseur":"","objet":"","date":"","validite":"","htva":null,"tva":"6|21|0","statut":"Reçu","note":""}],"taches":[""],"journal":""}
+ }],
  "nouveauType":null,
  "documents":[{"index":1,"nature":"devis|facture|photo|fiche technique|attestation|plan|garantie|descriptif|autre","resume":""}],
  "manques":["information importante absente des documents"]}
-Remplis seulement l'objet de la cible choisie (l'autre peut rester vide).`}
+Dans chaque élément, remplis seulement l'objet de sa cible (l'autre peut rester vide). Pour un projet issu d'un devis, mets dans "devis" UNE ligne avec la part de cet élément (htva = partHtva), pas le total du devis.`}
 
 function openInspect(cible){
   INSP.files=[];INSP.cible=cible||"auto";INSP.res=null;INSP.parts=null;
@@ -1227,61 +1235,110 @@ async function inspRun(m){
   catch(e){go.disabled=false;st.textContent=e?.code==="cancelled"?"Analyse annulée.":e?.code==="not_granted"?"IA non autorisée ici.":`L'analyse a échoué (${e?.code||e?.message||"erreur"}). Réessayez, ou retirez des pages.`}
   finally{INSP.ctl=null}
 }
-/* Normalise la réponse de l'IA en brouillon d'intervention ou de projet, sans jamais créer de modèle sans accord. */
-function inspBuild(res,{cible,typeId,creerType}){
+/* Éléments proposés par l'IA (compatible avec une réponse à un seul objet) */
+function inspElements(res){
+  const els=Array.isArray(res.elements)&&res.elements.length?res.elements:[{cible:res.cible,intervention:res.intervention,projet:res.projet}];
+  return els.filter(e=>e&&typeof e==="object").map((e,i)=>({i,cible:INSP.cible!=="auto"?INSP.cible:(e.cible==="projet"?"projet":"intervention"),postes:(Array.isArray(e.postes)?e.postes:[]).filter(p=>p&&p.libelle).map(p=>({libelle:String(p.libelle),htva:nb(p.htva)})),
+    partHtva:nb(e.partHtva),partTvac:nb(e.partTvac),intervention:e.intervention||{},projet:e.projet||{},on:true,titre:"",
+    typeId:allTypes().some(t=>t.id===e.intervention?.typeId)?e.intervention.typeId:"std-libre"}))}
+const elTitle=e=>e.titre||(e.cible==="projet"?e.projet.titre:e.intervention.titre)||e.postes.map(p=>p.libelle).join(", ")||"Sans titre";
+const docOf=res=>{const d=res.document||{};return{...d,tva:["6","21","0"].includes(String(d.tva))?String(d.tva):"",totalHtva:nb(d.totalHtva),totalTvac:nb(d.totalTvac),frais:(Array.isArray(d.fraisCommuns)?d.fraisCommuns:[]).filter(f=>f&&f.libelle).map(f=>({libelle:String(f.libelle),htva:nb(f.htva)}))}};
+/* Répartition des frais communs entre les éléments retenus : "prorata" | index d'élément | "aucun" */
+function inspShares(els,doc,mode){
+  const on=els.filter(e=>e.on),frais=doc.frais.reduce((a,f)=>a+(f.htva||0),0),base=on.reduce((a,e)=>a+(e.partHtva||0),0),sh={};
+  on.forEach(e=>sh[e.i]=0);
+  if(frais&&on.length){if(mode==="prorata")on.forEach(e=>sh[e.i]=base?frais*(e.partHtva||0)/base:frais/on.length);else if(mode!=="aucun"&&sh[mode]!==undefined)sh[mode]=frais}
+  return sh}
+/* Brouillon d'intervention ou de projet pour un élément ; ctx = {doc, autres:[titres], extra:frais affectés, creerType, ntChamps} */
+function inspBuild(res,el,ctx){
   const D=/^\d{4}-\d\d-\d\d$/,date=v=>D.test(String(v||""))?v:"",num=v=>{const n=nb(v);return n==null?"":String(Math.round(n*100)/100)},str=v=>v==null?"":String(v).trim();
-  if(cible==="projet"){const p=res.projet||{};
-    return{titre:str(p.titre)||"Projet",statut:PSTATUTS.includes(p.statut)?p.statut:"Idée",priorite:PRIOS.includes(p.priorite)?p.priorite:"Moyenne",lot:LOTS.includes(p.lot)?p.lot:"",localisation:str(p.localisation),budget:num(p.budget),echeance:date(p.echeance),resume:str(p.resume),prochaine:str(p.prochaine),
-      devis:(Array.isArray(p.devis)?p.devis:[]).filter(x=>x&&x.fournisseur).map(x=>({id:uid(),fournisseur:str(x.fournisseur),objet:str(x.objet),date:date(x.date),validite:date(x.validite),htva:num(x.htva),tva:["6","21","0"].includes(String(x.tva))?String(x.tva):"21",statut:DSTATUTS.includes(x.statut)?x.statut:"Reçu",note:str(x.note)})),
+  const doc=ctx.doc||{frais:[]},multi=(ctx.autres||[]).length>0,extra=ctx.extra||0,tvaR=+(doc.tva||21)/100;
+  const partH=el.partHtva!=null?el.partHtva+extra:null,partT=el.partTvac!=null&&!extra?el.partTvac:partH!=null?partH*(1+tvaR):null;
+  const commun=multi?`${doc.nature==="facture"?"Facture":"Devis"} commun${doc.reference?" "+doc.reference:""}${doc.totalHtva!=null?` (total ${fmtEur(doc.totalHtva)} HTVA)`:""} avec : ${ctx.autres.join(", ")}`:"";
+  const fraisTxt=extra?`dont ${fmtEur(Math.round(extra*100)/100)} HTVA de frais communs répartis`:"";
+  const postesTxt=el.postes.length?"Postes : "+el.postes.map(p=>p.libelle+(p.htva!=null?` (${fmtEur(p.htva)} HTVA)`:"")).join(" ; "):"";
+  if(el.cible==="projet"){const p=el.projet;
+    let devis=(Array.isArray(p.devis)?p.devis:[]).filter(x=>x&&x.fournisseur);
+    if(doc.nature==="devis"&&(doc.fournisseur||devis.length)){const x=devis[0]||{};devis=[{fournisseur:doc.fournisseur||x.fournisseur,objet:x.objet||el.postes.map(q=>q.libelle).join(", "),date:doc.date||x.date,validite:doc.validite||x.validite,htva:partH!=null?partH:x.htva,tva:doc.tva||x.tva,statut:"Reçu",note:[commun,fraisTxt,x.note].filter(Boolean).join(" ; ")}]}
+    return{titre:str(el.titre||p.titre)||elTitle(el),statut:PSTATUTS.includes(p.statut)?p.statut:(doc.nature==="devis"?"Devis en cours":"Idée"),priorite:PRIOS.includes(p.priorite)?p.priorite:"Moyenne",lot:LOTS.includes(p.lot)?p.lot:"",localisation:str(p.localisation),budget:num(p.budget??(partT!=null?Math.round(partT):null)),echeance:date(p.echeance),resume:[str(p.resume),postesTxt].filter(Boolean).join("\n"),prochaine:str(p.prochaine),
+      devis:devis.map(x=>({id:uid(),fournisseur:str(x.fournisseur),objet:str(x.objet),date:date(x.date),validite:date(x.validite),htva:num(x.htva),tva:["6","21","0"].includes(String(x.tva))?String(x.tva):"21",statut:DSTATUTS.includes(x.statut)?x.statut:"Reçu",note:str(x.note)})),
       taches:(Array.isArray(p.taches)?p.taches:[]).filter(t=>typeof t==="string"&&t.trim()).map(t=>({id:uid(),txt:t.trim(),fait:false,date:""})),
-      journal:[{id:uid(),date:today(),type:"Recherche",texte:["Inspection IA des documents.",str(p.journal),...(res.manques||[]).length?["À compléter : "+res.manques.join(" ; ")]:[]].filter(Boolean).join("\n"),lien:""}],
+      journal:[{id:uid(),date:today(),type:"Recherche",texte:["Inspection IA des documents.",str(p.journal),commun,...(res.manques||[]).length?["À compléter : "+res.manques.join(" ; ")]:[]].filter(Boolean).join("\n"),lien:""}],
       calculs:[],liens:[],fichiers:[],createdAt:new Date().toISOString()}}
-  const it=res.intervention||{},t=typeById(typeId),libres=(Array.isArray(it.libres)?it.libres:[]).filter(r=>r&&(r.label||r.valeur)).map(r=>({label:str(r.label),valeur:str(r.valeur)}));
+  const it=el.intervention,typeId=el.typeId==="__new"?ctx.newTypeId||"std-libre":el.typeId,t=typeById(typeId);
+  const fieldsOf=el.typeId==="__new"?ctx.ntChamps||[]:t.champs;
+  const libres=(Array.isArray(it.libres)?it.libres:[]).filter(r=>r&&(r.label||r.valeur)).map(r=>({label:str(r.label),valeur:str(r.valeur)}));
   const champs={},src=it.champs&&typeof it.champs==="object"?it.champs:{};
-  const fieldsOf=creerType&&res.nouveauType?res.nouveauType.champs||[]:t.champs;
   for(const [k,v] of Object.entries(src)){if(v===null||v===undefined||v==="")continue;const c=fieldsOf.find(x=>x.k===k);
-    if(!c||(c.t==="select"&&c.o&&!c.o.includes(v))){const ntc=((res.nouveauType||{}).champs||[]).find(x=>x.k===k);libres.push({label:c?c.l:ntc?ntc.l:k.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").replace(/^./,x=>x.toUpperCase()),valeur:typeof v==="boolean"?(v?"oui":"non"):str(v)});continue}
+    if(!c||(c.t==="select"&&c.o&&!c.o.includes(v))){const ntc=(ctx.ntChamps||((res.nouveauType||{}).champs)||[]).find(x=>x.k===k);libres.push({label:c?c.l:ntc?ntc.l:k.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").replace(/^./,x=>x.toUpperCase()),valeur:typeof v==="boolean"?(v?"oui":"non"):str(v)});continue}
     champs[k]=c.t==="checkbox"?!!v:c.t==="number"?num(v):c.t==="date"?date(v):str(v)}
+  if(commun)libres.push({label:doc.nature==="facture"?"Facture commune":"Devis commun",valeur:commun+(fraisTxt?" ; "+fraisTxt:"")});
   const pieces={};PIECES.forEach(([k])=>{if(it.pieces&&it.pieces[k])pieces[k]=true});
   (res.documents||[]).forEach(d=>{const n=String(d.nature||"");if(/devis|facture/.test(n))pieces.factures=true;if(/fiche/.test(n))pieces.fiches=true;if(/garantie/.test(n))pieces.garanties=true;if(/attestation/.test(n))pieces.attestations=true;if(/plan/.test(n))pieces.plans=true});
-  const d0=date(it.dateDebut);
-  return{numero:nextNumero(d0||undefined),typeId,lot:LOTS.includes(it.lot)?it.lot:(t.lot||""),statut:STATUTS.includes(it.statut)?it.statut:"Terminée",titre:str(it.titre),dateDebut:d0,dateFin:date(it.dateFin),localisation:str(it.localisation),executant:str(it.executant),bce:str(it.bce),cout:num(it.cout),garantie:date(it.garantie),
-    description:str(it.description),caches:str(it.caches),risques:str(it.risques),entretien:str(it.entretien),champs,libres,pieces,photos:[],createdAt:new Date().toISOString()}}
+  const d0=date(it.dateDebut||doc.date);
+  return{numero:ctx.numero||nextNumero(d0||undefined),typeId,lot:LOTS.includes(it.lot)?it.lot:(t.lot||""),statut:STATUTS.includes(it.statut)?it.statut:(doc.nature==="facture"?"Terminée":"Planifiée"),titre:str(el.titre||it.titre)||elTitle(el),dateDebut:d0,dateFin:date(it.dateFin),localisation:str(it.localisation),executant:str(it.executant||doc.fournisseur),bce:str(it.bce||doc.bce),cout:num(multi&&partT!=null?partT:(it.cout??partT)),garantie:date(it.garantie),
+    description:[str(it.description),postesTxt].filter(Boolean).join("\n"),caches:str(it.caches),risques:str(it.risques),entretien:str(it.entretien),champs,libres,pieces,photos:[],createdAt:new Date().toISOString()}}
 
 function inspStep2(m){
-  const r=INSP.res,b=$("#insp_body",m);
-  const cible=INSP.cible!=="auto"?INSP.cible:(r.cible==="projet"?"projet":"intervention");
-  const tid=(allTypes().some(t=>t.id===r.intervention?.typeId)?r.intervention.typeId:"std-libre");
-  const nt=r.nouveauType&&r.nouveauType.nom?r.nouveauType:null,similar=nt&&(allTypes().find(t=>t.id!=="std-libre"&&t.lot&&t.lot===nt.lot)||allTypes().find(t=>t.nom.toLowerCase().includes(nt.nom.toLowerCase().split(/\s+/)[0])));
-  b.innerHTML=`<p class="note">${esc(r.raison||"")}${r.confiance!=null?` · confiance ${Math.round((+r.confiance||0)*100)} %`:""}</p>
-   <div class="form">
-    <label class="f"><span>Créer</span><select id="insp_c"><option value="intervention" ${cible==="intervention"?"selected":""}>Une intervention</option><option value="projet" ${cible==="projet"?"selected":""}>Un projet</option></select></label>
-    <label class="f" id="insp_tl"><span>Modèle d'intervention</span><select id="insp_t">${allTypes().map(t=>`<option value="${esc(t.id)}" ${t.id===tid?"selected":""}>${esc(t.nom)}</option>`).join("")}</select></label></div>
-   ${nt?`<div class="card section" id="insp_nt" style="margin-top:10px"><b>L'IA propose un nouveau modèle : « ${esc(nt.nom)} »</b><p class="note">${esc(nt.justification||"")} — ${(nt.champs||[]).map(c=>esc(c.l||c.k)).join(", ")}.</p>${similar?`<p class="note" style="color:var(--warn)">Un modèle proche existe déjà : « ${esc(similar.nom)} ». Préférez-le.</p>`:""}<label class="f check"><input type="checkbox" id="insp_ntok"> Créer ce modèle (sinon ses informations vont dans les champs libres du modèle choisi)</label></div>`:""}
-   <div id="insp_prev" style="margin-top:10px"></div>
-   ${(r.manques||[]).length?`<p class="note"><b>À compléter :</b> ${r.manques.map(esc).join(" ; ")}</p>`:""}
-   <p class="note" id="insp_st2" role="status"></p>
-   <div class="row" style="justify-content:space-between"><button class="btn" id="insp_back">← Retour</button><button class="btn primary" id="insp_open">Ouvrir la fiche pré-remplie</button></div>`;
-  const prev=()=>{const c=$("#insp_c",m).value,ok=!!$("#insp_ntok",m)?.checked;$("#insp_tl",m).style.display=c==="intervention"&&!ok?"":"none";
-    const d=inspBuild(r,{cible:c,typeId:$("#insp_t",m).value,creerType:ok}),rows=[];
-    if(c==="projet"){rows.push(["Titre",d.titre],["Lot",d.lot],["Statut",d.statut],["Budget",d.budget&&fmtEur(nb(d.budget))],["Résumé",clip(d.resume,200)],["Prochaine étape",d.prochaine]);d.devis.forEach(x=>rows.push(["Devis",`${x.fournisseur} — ${x.objet||""} — ${x.htva?fmtEur(nb(x.htva))+" HTVA":"montant ?"}`]));d.taches.forEach(x=>rows.push(["Tâche",x.txt]))}
-    else{const t=ok?{champs:nt.champs||[]}:typeById($("#insp_t",m).value);rows.push(["Titre",d.titre],["Lot",d.lot],["Statut",d.statut],["Dates",[fmtD(d.dateDebut),fmtD(d.dateFin)].filter(Boolean).join(" → ")],["Exécutant",[d.executant,d.bce].filter(Boolean).join(" · ")],["Coût TVAC",d.cout&&fmtEur(nb(d.cout))],["Garantie",fmtD(d.garantie)],["Description",clip(d.description,220)]);
-      Object.entries(d.champs).forEach(([k,v])=>rows.push([(t.champs.find(x=>x.k===k)||{}).l||k,v===true?"oui":v]));d.libres.forEach(x=>rows.push([x.label+" (champ libre)",x.valeur]))}
-    $("#insp_prev",m).innerHTML=`<dl class="kv">${rows.filter(x=>x[1]).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl><p class="note">${INSP.files.length} document(s) seront joints à la fiche.</p>`};
-  prev();["insp_c","insp_t","insp_ntok"].forEach(id=>{const e=$("#"+id,m);if(e)e.onchange=prev});
-  $("#insp_back",m).onclick=()=>inspStep1(m);
-  $("#insp_open",m).onclick=async()=>{const st=$("#insp_st2",m),c=$("#insp_c",m).value,ok=!!$("#insp_ntok",m)?.checked;$("#insp_open",m).disabled=true;
-    try{let typeId=$("#insp_t",m).value;
-      if(c==="intervention"&&ok&&nt){const ref=S.db.collection("types").doc();const champs=(nt.champs||[]).filter(x=>x&&x.k&&x.l).map(x=>({k:String(x.k).replace(/[^\w]/g,"").slice(0,30)||uid(),l:String(x.l),t:FIELD_TYPES[x.t]?x.t:"text",...(x.t==="select"&&Array.isArray(x.o)?{o:x.o.map(String)}:{}),...(x.u?{u:String(x.u)}:{})}));
-        await ref.set({nom:String(nt.nom),lot:LOTS.includes(nt.lot)?nt.lot:"",champs,createdAt:new Date().toISOString(),origine:"inspection IA"});typeId=ref.id;
-        nt.champs=champs}
-      const draft=inspBuild(r,{cible:c,typeId,creerType:ok});
-      const att=[];if(S.assets){for(const [i,f] of INSP.files.entries()){st.textContent=`Envoi de ${f.name}…`;try{const blob=/^image\//.test(f.type||"")?await shrinkImage(f):f;const u=await S.assets.upload(blob);const doc=(r.documents||[]).find(d=>+d.index===i+1);att.push({id:u.id,name:f.name,type:u.contentType||blob.type||f.type,legende:doc?[doc.nature,doc.resume].filter(Boolean).join(" — "):""})}catch{toast(`Échec de l'envoi de ${f.name}`,4000)}}}
-      if(c==="projet"){draft.fichiers=att;S.editor={kind:"projet",id:S.db.collection("projets").doc().id,isNew:true,draft}}
-      else{draft.photos=att;S.editor={kind:"intervention",id:S.db.collection("interventions").doc().id,isNew:true,draft}}
-      closeModal();render();window.scrollTo(0,0);toast("Fiche pré-remplie par l'IA : relisez puis enregistrez.",4500)}
-    catch(e){st.textContent="Impossible de préparer la fiche : "+(e.message||e);$("#insp_open",m).disabled=false}};
+  const r=INSP.res,b=$("#insp_body",m),doc=docOf(r),nt=r.nouveauType&&r.nouveauType.nom?r.nouveauType:null;
+  const els=INSP.els=inspElements(r);INSP.mode="prorata";INSP.ntok=false;
+  const similar=nt&&(allTypes().find(t=>t.id!=="std-libre"&&t.lot&&t.lot===nt.lot)||allTypes().find(t=>t.nom.toLowerCase().includes(nt.nom.toLowerCase().split(/\s+/)[0])));
+  const typeOpts=e=>`${INSP.ntok?`<option value="__new" ${e.typeId==="__new"?"selected":""}>Nouveau modèle : ${esc(nt.nom)}</option>`:""}${allTypes().map(t=>`<option value="${esc(t.id)}" ${t.id===e.typeId?"selected":""}>${esc(t.nom)}</option>`).join("")}`;
+  const draw=()=>{INSP.okMulti=false;
+    const on=els.filter(e=>e.on),sh=inspShares(els,doc,INSP.mode),frais=doc.frais.reduce((a,f)=>a+(f.htva||0),0);
+    const sumParts=els.reduce((a,e)=>a+(e.partHtva||0),0),ecart=doc.totalHtva!=null&&els.some(e=>e.partHtva!=null)?Math.round((doc.totalHtva-sumParts-frais)*100)/100:null;
+    b.innerHTML=`<p class="note">${esc(r.raison||"")}${r.confiance!=null?` · confiance ${Math.round((+r.confiance||0)*100)} %`:""}</p>
+     ${doc.fournisseur||doc.totalHtva!=null?`<div class="card section"><b>${esc(doc.nature==="facture"?"Facture":doc.nature==="devis"?"Devis":"Document")} ${esc(doc.fournisseur||"")}${doc.reference?" · "+esc(doc.reference):""}</b><div class="note">${doc.totalHtva!=null?fmtEur(doc.totalHtva)+" HTVA":""}${doc.totalTvac!=null?" · "+fmtEur(doc.totalTvac)+" TVAC":""}${doc.tva?" · TVA "+esc(doc.tva)+" %":""}${els.length>1?` · ${els.length} ensembles de travaux indépendants détectés`:""}</div>
+       ${frais?`<p class="note" style="margin:6px 0 0">Frais communs : ${doc.frais.map(f=>esc(f.libelle)+(f.htva!=null?" "+fmtEur(f.htva):"")).join(", ")}${doc.frais.length>1?` (${fmtEur(frais)} HTVA au total)`:" HTVA"}.</p>${on.length>1?`<label class="f" style="margin-top:6px"><span>Répartir les frais communs</span><select id="insp_mode"><option value="prorata" ${INSP.mode==="prorata"?"selected":""}>Au prorata des montants</option>${on.map(e=>`<option value="${e.i}" ${String(INSP.mode)===String(e.i)?"selected":""}>Tout sur « ${esc(clip(elTitle(e),40))} »</option>`).join("")}<option value="aucun" ${INSP.mode==="aucun"?"selected":""}>Ne pas répartir</option></select></label>`:""}`:""}
+       ${ecart!=null&&Math.abs(ecart)>1?`<p class="note" style="color:var(--warn);margin:6px 0 0">Écart de ${fmtEur(ecart)} HTVA entre le total du document et la somme des parties : vérifiez les montants.</p>`:""}</div>`:""}
+     ${nt?`<div class="card section"><b>L'IA propose un nouveau modèle : « ${esc(nt.nom)} »</b><p class="note">${esc(nt.justification||"")} — ${(nt.champs||[]).map(c=>esc(c.l||c.k)).join(", ")}.</p>${similar?`<p class="note" style="color:var(--warn)">Un modèle proche existe déjà : « ${esc(similar.nom)} ». Préférez-le.</p>`:""}<label class="f check"><input type="checkbox" id="insp_ntok" ${INSP.ntok?"checked":""}> Créer ce modèle (sinon ses informations vont dans les champs libres)</label></div>`:""}
+     ${els.map(e=>{const extra=sh[e.i]||0,ctx={doc,autres:els.filter(x=>x.on&&x!==e).map(elTitle),extra,ntChamps:nt?.champs},d=e.on?inspBuild(r,e,ctx):null;
+       return `<div class="card section" style="${e.on?"":"opacity:.55"}"><div class="row" style="flex-wrap:nowrap;gap:8px"><input type="checkbox" data-eon="${e.i}" ${e.on?"checked":""} aria-label="Créer cet élément" style="width:20px;height:20px;flex:none"><input data-etit="${e.i}" value="${esc(elTitle(e))}" aria-label="Titre" style="flex:1;font-weight:600"></div>
+        <div class="form" style="margin-top:6px"><label class="f"><span>Créer</span><select data-ecib="${e.i}"><option value="intervention" ${e.cible==="intervention"?"selected":""}>Une intervention</option><option value="projet" ${e.cible==="projet"?"selected":""}>Un projet</option></select></label>
+         ${e.cible==="intervention"?`<label class="f"><span>Modèle</span><select data-etyp="${e.i}">${typeOpts(e)}</select></label>`:""}</div>
+        ${e.postes.length?`<p class="note" style="margin:6px 0 0">${e.postes.map(p=>esc(p.libelle)+(p.htva!=null?" — "+fmtEur(p.htva):"")).join("<br>")}</p>`:""}
+        ${e.partHtva!=null?`<p class="note" style="margin:4px 0 0"><b>${fmtEur(Math.round((e.partHtva+extra)*100)/100)} HTVA</b>${extra?` (dont ${fmtEur(Math.round(extra*100)/100)} de frais communs)`:""}</p>`:""}
+        ${d?`<details style="margin-top:6px"><summary class="note" style="cursor:pointer">Aperçu de la fiche</summary>${inspPreview(d,e,nt)}</details>`:""}</div>`}).join("")}
+     ${on.length>1?`<button class="btn small" id="insp_merge">Fusionner les ${on.length} éléments cochés en un seul</button>`:""}
+     ${(r.manques||[]).length?`<p class="note"><b>À compléter :</b> ${r.manques.map(esc).join(" ; ")}</p>`:""}
+     <p class="note" id="insp_st2" role="status"></p>
+     <div class="row" style="justify-content:space-between"><button class="btn" id="insp_back">← Retour</button><button class="btn primary" id="insp_open" ${on.length?"":"disabled"}>${on.length>1?`Créer les ${on.length} fiches`:"Ouvrir la fiche pré-remplie"}</button></div>`;
+  };
+  draw();
+  b.onchange=e=>{const x=e.target,i=k=>els.find(z=>z.i===+x.dataset[k]);
+    if(x.dataset.eon!==undefined)i("eon").on=x.checked;else if(x.dataset.ecib!==undefined)i("ecib").cible=x.value;else if(x.dataset.etyp!==undefined)i("etyp").typeId=x.value;else if(x.dataset.etit!==undefined){i("etit").titre=x.value;return}
+    else if(x.id==="insp_mode")INSP.mode=x.value;else if(x.id==="insp_ntok"){INSP.ntok=x.checked;els.forEach(z=>{if(x.checked&&z.typeId==="std-libre")z.typeId="__new";if(!x.checked&&z.typeId==="__new")z.typeId="std-libre"})}
+    draw()};
+  b.onclick=async e=>{const x=e.target;
+    if(x.id==="insp_back"){b.onchange=b.onclick=null;return inspStep1(m)}
+    if(x.id==="insp_merge"){const on=els.filter(z=>z.on),first=on[0];first.postes=on.flatMap(z=>z.postes);first.partHtva=on.some(z=>z.partHtva!=null)?on.reduce((a,z)=>a+(z.partHtva||0),0):null;first.partTvac=on.some(z=>z.partTvac!=null)?on.reduce((a,z)=>a+(z.partTvac||0),0):null;first.titre=on.map(elTitle).join(" + ");
+      const pd=on.map(z=>z.projet||{}),id=on.map(z=>z.intervention||{});first.projet={...pd[0],resume:pd.map(p=>p.resume).filter(Boolean).join("\n"),taches:pd.flatMap(p=>p.taches||[])};first.intervention={...id[0],description:id.map(q=>q.description).filter(Boolean).join("\n"),libres:id.flatMap(q=>q.libres||[]),champs:Object.assign({},...id.map(q=>q.champs||{}).reverse())};
+      on.slice(1).forEach(z=>els.splice(els.indexOf(z),1));INSP.mode="prorata";return draw()}
+    if(x.id==="insp_open")return inspCreate(m,doc,nt)};
 }
+function inspPreview(d,e,nt){
+  const rows=[];
+  if(e.cible==="projet"){rows.push(["Lot",d.lot],["Statut",d.statut],["Priorité",d.priorite],["Budget",d.budget&&fmtEur(nb(d.budget))],["Résumé",clip(d.resume,240)],["Prochaine étape",d.prochaine]);d.devis.forEach(x=>rows.push(["Devis",`${x.fournisseur} — ${x.htva?fmtEur(nb(x.htva))+" HTVA, TVA "+x.tva+" %":"montant ?"}${x.note?" — "+x.note:""}`]));d.taches.forEach(x=>rows.push(["Tâche",x.txt]))}
+  else{const t=e.typeId==="__new"?{champs:nt?.champs||[]}:typeById(d.typeId);rows.push(["Lot",d.lot],["Statut",d.statut],["Dates",[fmtD(d.dateDebut),fmtD(d.dateFin)].filter(Boolean).join(" → ")],["Exécutant",[d.executant,d.bce].filter(Boolean).join(" · ")],["Coût TVAC",d.cout&&fmtEur(nb(d.cout))],["Garantie",fmtD(d.garantie)],["Description",clip(d.description,240)]);
+    Object.entries(d.champs).forEach(([k,v])=>rows.push([(t.champs.find(x=>x.k===k)||{}).l||k,v===true?"oui":v]));d.libres.forEach(x=>rows.push([x.label+" (champ libre)",x.valeur]))}
+  return `<dl class="kv">${rows.filter(x=>x[1]).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`}
+async function inspCreate(m,doc,nt){
+  const r=INSP.res,els=INSP.els,on=els.filter(e=>e.on),st=$("#insp_st2",m),btn=$("#insp_open",m);if(!on.length)return;
+  if(on.length>1&&!INSP.okMulti){INSP.okMulti=true;st.textContent=`${on.length} fiches seront enregistrées directement (${on.filter(e=>e.cible==="projet").length} projet(s), ${on.filter(e=>e.cible==="intervention").length} intervention(s)). Vous pourrez les relire et les modifier ensuite.`;btn.textContent=`Confirmer la création des ${on.length} fiches`;return}
+  btn.disabled=true;
+  try{
+    let newTypeId=null,ntChamps=nt?.champs;
+    if(INSP.ntok&&nt&&on.some(e=>e.cible==="intervention"&&e.typeId==="__new")){const ref=S.db.collection("types").doc();ntChamps=(nt.champs||[]).filter(x=>x&&x.k&&x.l).map(x=>({k:String(x.k).replace(/[^\w]/g,"").slice(0,30)||uid(),l:String(x.l),t:FIELD_TYPES[x.t]?x.t:"text",...(x.t==="select"&&Array.isArray(x.o)?{o:x.o.map(String)}:{}),...(x.u?{u:String(x.u)}:{})}));
+      await ref.set({nom:String(nt.nom),lot:LOTS.includes(nt.lot)?nt.lot:"",champs:ntChamps,createdAt:new Date().toISOString(),origine:"inspection IA"});newTypeId=ref.id}
+    const att=[];if(S.assets){for(const [i,f] of INSP.files.entries()){st.textContent=`Envoi de ${f.name}…`;try{const blob=/^image\//.test(f.type||"")?await shrinkImage(f):f;const u=await S.assets.upload(blob);const dd=(r.documents||[]).find(x=>+x.index===i+1);att.push({id:u.id,name:f.name,type:u.contentType||blob.type||f.type,legende:dd?[dd.nature,dd.resume].filter(Boolean).join(" — "):""})}catch{toast(`Échec de l'envoi de ${f.name}`,4000)}}}
+    const sh=inspShares(els,doc,INSP.mode);let num=null;
+    const drafts=on.map(e=>{const d=inspBuild(r,e,{doc,autres:on.filter(x=>x!==e).map(elTitle),extra:sh[e.i]||0,newTypeId,ntChamps});
+      if(e.cible==="intervention"){if(!num)num=d.numero;else{const mm=/^(\d{4})-(\d+)$/.exec(num);num=mm?`${mm[1]}-${String(+mm[2]+1).padStart(2,"0")}`:d.numero;d.numero=num}d.photos=att.map(a=>({...a}))}else d.fichiers=att.map(a=>({...a}));return{e,d}});
+    if(drafts.length===1){const {e,d}=drafts[0];S.editor={kind:e.cible,id:S.db.collection(e.cible==="projet"?"projets":"interventions").doc().id,isNew:true,draft:d};closeModal();render();window.scrollTo(0,0);toast("Fiche pré-remplie par l'IA : relisez puis enregistrez.",4500);return}
+    for(const {e,d} of drafts){st.textContent=`Enregistrement de « ${clip(d.titre,40)} »…`;d.updatedAt=new Date().toISOString();await S.db.collection(e.cible==="projet"?"projets":"interventions").doc().set(d)}
+    closeModal();const allP=drafts.every(x=>x.e.cible==="projet"),allI=drafts.every(x=>x.e.cible==="intervention");location.hash=allP?"projets":allI?"interventions":"accueil";
+    toast(`${drafts.length} fiches créées : ${drafts.map(x=>x.d.titre).join(", ")}.`,6000)}
+  catch(e){st.textContent="Impossible de créer les fiches : "+(e.message||e);btn.disabled=false}}
 
 /* ====================== Événements ====================== */
 function openEditor(kind,id){const col=KIND_COL[kind];const src=S.data[col][id];if(!src)return;S.editor={kind,id,isNew:false,draft:clone(src)};render();window.scrollTo(0,0)}
