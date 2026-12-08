@@ -736,27 +736,66 @@ function techEval(lines){const vars={},out=[];
   return out}
 function techRes(c){return techEval(c.lignes)}
 
+/* ---- catégories, regroupement, coût et rentabilité ---- */
+const PCATS=["Toiture","Façades et isolation","Menuiseries","Extérieurs et abords","Sanitaires","Chauffage et énergie","Électricité et domotique","Intérieur et finitions","Structure","Sécurité","Autre"];
+const LOT_CAT={"Gros œuvre":"Structure","Toiture":"Toiture","Façades et isolation":"Façades et isolation","Menuiseries":"Menuiseries","Électricité":"Électricité et domotique","Photovoltaïque et batterie":"Chauffage et énergie","Chauffage et mazout":"Chauffage et énergie","Sanitaire et eau":"Sanitaires","Égouttage":"Extérieurs et abords","Ventilation":"Chauffage et énergie","Finitions intérieures":"Intérieur et finitions","Abords et clôtures":"Extérieurs et abords","Domotique et réseau":"Électricité et domotique","Autre":"Autre"};
+const pCats=()=>[...new Set([...PCATS,...list("projets").map(p=>p.categorie).filter(Boolean)])].sort((a,b)=>a==="Autre"?1:b==="Autre"?-1:a.localeCompare(b,"fr"));
+const pParent=p=>p&&p.parentId&&S.data.projets?.[p.parentId]&&p.parentId!==p.id?S.data.projets[p.parentId]:null;
+const pChildren=id=>id?list("projets").filter(c=>c.parentId===id&&c.id!==id):[];
+/* Montant d'un projet englobant + de ses sous-projets (le budget d'un englobant est une enveloppe qui les couvre) */
+function projTotal(p){const ch=pChildren(p.id);if(!ch.length){const a=projMontant(p);return{m:a.m,src:a.src,n:0}}
+  const own=projMontant(p),sub=ch.reduce((s,c)=>s+(projMontant(c).m||0),0),bu=nb(p.budget);
+  return{m:own.m!=null||sub?(own.m||0)+sub:bu,src:"ensemble",n:ch.length,sub,own:own.m}}
+/* Rentabilité estimée : premier calcul financier complet ; pour un englobant sans calcul, cumul de ses sous-projets */
+function projRoi(p){
+  const own=(p.calculs||[]).filter(c=>c.kind==="fin").map(c=>({c,R:finCalc(c,p)})).find(o=>o.R.ok);
+  if(own)return{pb:own.R.pb,tri:own.R.tri,van:own.R.van,src:own.c.titre||"calcul"};
+  const rs=pChildren(p.id).map(projRoi).filter(Boolean);if(!rs.length)return null;
+  const subs=pChildren(p.id).flatMap(c=>(c.calculs||[]).filter(x=>x.kind==="fin").map(x=>({x,R:finCalc(x,c)})).filter(o=>o.R.ok).slice(0,1).map(o=>({net:o.R.net,eco:nb(o.x.eco)-(nb(o.x.coutAn)||0)})));
+  const net=subs.reduce((a,s)=>a+s.net,0),eco=subs.reduce((a,s)=>a+(s.eco||0),0);
+  return{pb:eco>0?net/eco:null,tri:null,van:rs.reduce((a,r)=>a+(r.van||0),0),src:"cumul des sous-projets",approx:true}}
+const COUTS=[["lt5","Moins de 5 000 €",m=>m!=null&&m<5000],["5-20","5 000 à 20 000 €",m=>m!=null&&m>=5000&&m<20000],["20-50","20 000 à 50 000 €",m=>m!=null&&m>=20000&&m<50000],["gt50","50 000 € et plus",m=>m!=null&&m>=50000],["nc","Non chiffré",m=>m==null]];
+const ROIS=[["calc","Rentabilité calculée",r=>!!r],["5","Retour en 5 ans ou moins",r=>r&&r.pb!=null&&r.pb<=5],["10","Retour en 10 ans ou moins",r=>r&&r.pb!=null&&r.pb<=10],["20","Retour en 20 ans ou moins",r=>r&&r.pb!=null&&r.pb<=20],["non","Non rentable (retour non atteint)",r=>r&&r.pb==null],["sans","Sans calcul de rentabilité",r=>!r]];
+const PF_KEYS=["pst","pcat","pprio","pcout","proi","pq"];
+const PSORTS=[["prio","Priorité puis échéance"],["coutD","Coût décroissant"],["coutA","Coût croissant"],["roi","Meilleur retour"],["ech","Échéance"],["titre","Titre"]];
+
 /* ---- liste ---- */
-function itemProjet(p){
-  const best=dvBest(p),open=(p.taches||[]).filter(t=>!t.fait&&t.txt).length,n=daysTo(p.echeance);
-  return `<button class="item" data-act="openProjet" data-id="${esc(p.id)}"><span class="stripe" style="background:var(--${p.priorite==="Haute"?"bad":p.priorite==="Moyenne"?"warn":"line"})"></span>
-   <span><span class="t">${esc(p.titre||"Sans titre")}</span><span class="s">${p.lot?`<span>${esc(p.lot)}</span>`:""}${p.prochaine?`<span>→ ${esc(clip(p.prochaine,70))}</span>`:""}${open?`<span>${open} tâche(s)</span>`:""}${(p.devis||[]).length?`<span>${p.devis.length} devis${best?" · "+fmtEur(Math.round(best.t)):""}</span>`:""}${p.budget?`<span>budget ${fmtEur(nb(p.budget))}</span>`:""}</span></span>
+function itemProjet(p,o={}){
+  const best=dvBest(p),open=(p.taches||[]).filter(t=>!t.fait&&t.txt).length,n=daysTo(p.echeance),T=projTotal(p),R=projRoi(p),par=pParent(p);
+  return `<button class="item" data-act="openProjet" data-id="${esc(p.id)}" style="${o.child?"padding-left:34px;background:var(--surface-2)":""}"><span class="stripe" style="background:var(--${p.priorite==="Haute"?"bad":p.priorite==="Moyenne"?"warn":"line"})"></span>
+   <span><span class="t">${o.child?`<span aria-hidden="true" style="color:var(--muted)">↳ </span>`:""}${esc(p.titre||"Sans titre")}</span><span class="s">${p.categorie?`<span class="tag">${esc(p.categorie)}</span>`:p.lot?`<span>${esc(p.lot)}</span>`:""}${par&&!o.child?`<span>dans « ${esc(clip(par.titre||"",40))} »</span>`:""}${T.n?`<span><b>${T.n} sous-projet(s)</b>${T.m!=null?" · ensemble "+fmtEur(Math.round(T.m)):""}</span>`:""}${p.prochaine?`<span>→ ${esc(clip(p.prochaine,70))}</span>`:""}${open?`<span>${open} tâche(s)</span>`:""}${(p.devis||[]).length?`<span>${p.devis.length} devis${best?" · "+fmtEur(Math.round(best.t)):""}</span>`:""}${p.budget&&!T.n?`<span>budget ${fmtEur(nb(p.budget))}</span>`:""}${R?`<span>${R.pb!=null?"retour "+r2(R.pb)+" ans":"non rentable"}${R.approx?" (≈)":""}</span>`:""}</span></span>
    <span class="r"><span class="pill ${PSTAT_CLS[p.statut]||"neutral"}">${esc(p.statut||"Idée")}</span>${projDebut(p)?`<span class="tag">${projDebut(p)}${projFin(p)>projDebut(p)?"–"+projFin(p):""}</span>`:""}${p.echeance?`<span class="note mono" style="${n!=null&&n<0&&pActif(p)?"color:var(--bad)":""}">${fmtD(p.echeance)}</span>`:""}</span></button>`;
 }
+function pMatch(p){const F=S.filter,q=(F.pq||"").trim().toLowerCase();
+  if(F.pst&&p.statut!==F.pst)return false;
+  if(F.pcat&&(F.pcat==="__none"?!!p.categorie:p.categorie!==F.pcat))return false;
+  if(F.pprio&&p.priorite!==F.pprio)return false;
+  if(F.pcout){const c=COUTS.find(x=>x[0]===F.pcout);if(c&&!c[2](projTotal(p).m))return false}
+  if(F.proi){const r=ROIS.find(x=>x[0]===F.proi);if(r&&!r[2](projRoi(p)))return false}
+  return !q||JSON.stringify([p.titre,p.resume,p.prochaine,p.lot,p.categorie,p.localisation,p.tags,(p.journal||[]).map(j=>j.texte),(p.devis||[]).map(x=>x.fournisseur+" "+x.objet)]).toLowerCase().includes(q)}
+function pSorter(){const pr={Haute:0,Moyenne:1,Basse:2},k=S.filter.psort||"prio",M=p=>projTotal(p).m,Rb=p=>{const r=projRoi(p);return r?(r.pb??998):999};
+  const base=(a,b)=>(pr[a.priorite]??1)-(pr[b.priorite]??1)||(a.echeance||"9999").localeCompare(b.echeance||"9999")||(a.titre||"").localeCompare(b.titre||"");
+  return {coutD:(a,b)=>(M(b)??-1)-(M(a)??-1)||base(a,b),coutA:(a,b)=>(M(a)??1e12)-(M(b)??1e12)||base(a,b),roi:(a,b)=>Rb(a)-Rb(b)||base(a,b),ech:(a,b)=>(a.echeance||"9999").localeCompare(b.echeance||"9999")||base(a,b),titre:(a,b)=>(a.titre||"").localeCompare(b.titre||"","fr")}[k]||base}
 function plistHtml(){
-  const q=(S.filter.pq||"").trim().toLowerCase(),st=S.filter.pst||"";
-  const all=list("projets").filter(p=>(!st||p.statut===st)&&(!q||JSON.stringify([p.titre,p.resume,p.prochaine,p.lot,p.localisation,p.tags,(p.journal||[]).map(j=>j.texte),(p.devis||[]).map(x=>x.fournisseur+" "+x.objet)]).toLowerCase().includes(q)));
-  const pr={Haute:0,Moyenne:1,Basse:2},srt=(a,b)=>(pr[a.priorite]??1)-(pr[b.priorite]??1)||(a.echeance||"9999").localeCompare(b.echeance||"9999")||(a.titre||"").localeCompare(b.titre||"");
-  const act=all.filter(pActif).sort(srt),arch=all.filter(p=>!pActif(p)).sort((a,b)=>(b.updatedAt||"").localeCompare(a.updatedAt||""));
+  const all=list("projets").filter(pMatch),ids=new Set(all.map(p=>p.id)),srt=pSorter();
   if(!all.length)return `<div class="empty">${list("projets").length?"Aucun projet ne correspond.":"Aucun projet. Créez-en un pour y archiver recherches, devis et calculs."}</div>`;
-  return (act.length?act.map(itemProjet).join(""):`<div class="empty">Aucun projet actif.</div>`)+(arch.length?`<details style="margin-top:12px"><summary class="note" style="cursor:pointer;padding:8px 0">Terminés et abandonnés (${arch.length})</summary>${arch.map(itemProjet).join("")}</details>`:"");
+  const tree=arr=>{const set=new Set(arr.map(p=>p.id));return arr.filter(p=>!(p.parentId&&set.has(p.parentId)&&pParent(p))).sort(srt).map(p=>itemProjet(p)+arr.filter(c=>c.parentId===p.id&&c.id!==p.id).sort(srt).map(c=>itemProjet(c,{child:true})).join("")).join("")};
+  const act=all.filter(pActif),arch=all.filter(p=>!pActif(p));
+  const tot=all.filter(p=>!(p.parentId&&ids.has(p.parentId)&&pParent(p))).reduce((s,p)=>s+(projTotal(p).m||0),0);
+  return `<p class="note" style="margin:0;padding:8px 12px">${all.length} projet(s)${tot?` · ${fmtEur(Math.round(tot))} TVAC chiffrés`:""}</p>`+(act.length?tree(act):`<div class="empty">Aucun projet actif.</div>`)+(arch.length?`<details style="margin-top:12px"><summary class="note" style="cursor:pointer;padding:8px 0">Terminés et abandonnés (${arch.length})</summary>${tree(arch)}</details>`:"");
 }
 function vProjets(){
   return `<div class="spread"><h2>Projets</h2><div class="row"><button class="btn" data-act="openFin">Dossier de financement</button>${S.sample?`<button class="btn" data-act="inspect" data-id="projet">Depuis des documents (IA)</button>`:""}<button class="btn primary" data-act="newProjet">Nouveau projet</button></div></div>
   <p class="note" style="margin-top:-4px">Travaux envisagés ou planifiés : recherches, devis, calculs et décisions, pour reprendre un sujet là où vous l'aviez laissé. Une fois réalisé, un projet devient une intervention du DIU.</p>
   <div class="row" role="tablist" style="margin:6px 0 12px"><button class="btn small ${S.pview!=="plan"?"primary":""}" data-act="pview" data-id="liste" role="tab" aria-selected="${S.pview!=="plan"}">Liste</button><button class="btn small ${S.pview==="plan"?"primary":""}" data-act="pview" data-id="plan" role="tab" aria-selected="${S.pview==="plan"}">Plan pluriannuel</button></div>
   ${S.pview==="plan"?vPlan():`<div class="toolbar"><input type="search" placeholder="Rechercher (titre, notes, artisan…)" value="${esc(S.filter.pq||"")}" data-filter="pq" aria-label="Rechercher un projet">
-   <select data-filter="pst" aria-label="Statut"><option value="">Tous les statuts</option>${PSTATUTS.map(s=>`<option ${s===S.filter.pst?"selected":""}>${s}</option>`).join("")}</select></div>
+   <select data-filter="pst" aria-label="Statut"><option value="">Tous les statuts</option>${PSTATUTS.map(s=>`<option ${s===S.filter.pst?"selected":""}>${s}</option>`).join("")}</select>
+   <select data-filter="pcat" aria-label="Catégorie"><option value="">Toutes les catégories</option>${pCats().map(s=>`<option ${s===S.filter.pcat?"selected":""}>${esc(s)}</option>`).join("")}<option value="__none" ${S.filter.pcat==="__none"?"selected":""}>Sans catégorie</option></select>
+   <select data-filter="pprio" aria-label="Priorité"><option value="">Toutes priorités</option>${PRIOS.map(s=>`<option ${s===S.filter.pprio?"selected":""}>${s}</option>`).join("")}</select>
+   <select data-filter="pcout" aria-label="Coût"><option value="">Tous les coûts</option>${COUTS.map(([v,l])=>`<option value="${v}" ${v===S.filter.pcout?"selected":""}>${l}</option>`).join("")}</select>
+   <select data-filter="proi" aria-label="Rentabilité estimée"><option value="">Toute rentabilité</option>${ROIS.map(([v,l])=>`<option value="${v}" ${v===S.filter.proi?"selected":""}>${l}</option>`).join("")}</select>
+   <select data-filter="psort" aria-label="Trier par">${PSORTS.map(([v,l])=>`<option value="${v}" ${v===(S.filter.psort||"prio")?"selected":""}>Tri : ${l}</option>`).join("")}</select>
+   <button class="btn small" id="pfReset" data-act="pfReset" style="${PF_KEYS.some(k=>S.filter[k])?"":"display:none"}">Effacer les filtres</button></div>
   <div class="list" id="plist">${plistHtml()}</div>`}`;
 }
 
@@ -811,6 +850,18 @@ function repriseHtml(d){
    <dt>Devis</dt><dd>${best?`${best.acc?"accepté":"le moins cher"} : ${esc(best.x.fournisseur||"?")} ${fmtEur(Math.round(best.t))}`:`<span class="note">aucun chiffré</span>`}</dd>
    ${last.map(j=>`<dt>${esc(fmtD(j.date))} · ${esc(j.type||"Note")}</dt><dd>${esc(clip(j.texte,160))}</dd>`).join("")}</dl>
    ${d.synthese?.texte?`<div style="margin-top:10px;padding:10px 12px;border-left:3px solid var(--plan);background:var(--surface-2);border-radius:6px;white-space:pre-wrap;font-size:.92rem">${esc(d.synthese.texte)}<div class="note" style="margin-top:6px">Synthèse IA du ${esc(fmtD(d.synthese.date))}</div></div>`:""}`}
+function subProjHtml(d){
+  const id=S.editor.id,ch=pChildren(id),par=pParent({...d,id});
+  if(par)return `<div class="card section"><p class="note" style="margin:0">Sous-projet de <a href="#" data-act="openProjet" data-id="${esc(par.id)}">${esc(par.titre||"Sans titre")}</a>. Il garde ses propres devis, calculs et planning.</p></div>`;
+  const cand=list("projets").filter(p=>p.id!==id&&!p.parentId&&!pChildren(p.id).length);
+  const T=ch.length?projTotal({...d,id}):null,R=ch.length?projRoi({...d,id}):null,own=ch.length?projMontant({...d,id}):null,bu=nb(d.budget);
+  return `<div class="card section"><div class="hd"><h3>Sous-projets</h3><div class="row">${S.editor.isNew?"":`<button class="btn small" data-act="newSubProjet">Nouveau sous-projet</button>`}${cand.length&&!S.editor.isNew?`<select data-act-change="attachProj" aria-label="Rattacher un projet existant"><option value="">Rattacher un projet existant…</option>${cand.map(p=>`<option value="${esc(p.id)}">${esc(p.titre||"Sans titre")}</option>`).join("")}</select>`:""}</div></div>
+   ${ch.length?`<div class="tbl-wrap"><table class="t"><thead><tr><th>Sous-projet</th><th>Statut</th><th>Priorité</th><th>Montant TVAC</th><th>Retour</th><th style="width:40px"></th></tr></thead><tbody>
+    ${ch.map(c=>{const m=projMontant(c),r=projRoi(c);return `<tr><td style="padding:10px 8px"><a href="#" data-act="openProjet" data-id="${esc(c.id)}">${esc(c.titre||"Sans titre")}</a>${c.categorie?` <span class="tag">${esc(c.categorie)}</span>`:""}</td><td style="padding:10px 8px">${esc(c.statut||"")}</td><td style="padding:10px 8px">${esc(c.priorite||"")}</td><td class="mono" style="padding:10px 8px">${m.m!=null?fmtEur(Math.round(m.m)):"—"}<div class="note">${esc(m.src)}</div></td><td class="mono" style="padding:10px 8px">${r?(r.pb!=null?r2(r.pb)+" ans":"non atteint"):"—"}</td><td><button class="btn small" data-act="detachProj" data-id="${esc(c.id)}" title="Détacher : le projet redevient autonome" aria-label="Détacher">✕</button></td></tr>`}).join("")}
+    </tbody></table></div>
+    <dl class="kv" style="margin-top:8px"><dt>Sous-projets</dt><dd class="mono">${fmtEur(Math.round(T.sub||0))}</dd>${own.m!=null&&own.src!=="reste de l'enveloppe globale"?`<dt>Frais propres au projet englobant</dt><dd class="mono">${fmtEur(Math.round(own.m))} <span class="note">${esc(own.src)}</span></dd>`:""}${own.src==="reste de l'enveloppe globale"?`<dt>Enveloppe globale</dt><dd class="mono">${fmtEur(bu)} <span class="note">dont ${fmtEur(Math.round(own.m))} pas encore attribués à un sous-projet</span></dd>`:bu!=null?`<dt>Enveloppe globale</dt><dd class="mono" style="${T.m!=null&&T.m>bu?"color:var(--bad)":""}">${fmtEur(bu)}${T.m!=null?` (${T.m>bu?"dépassée de ":"reste "}${fmtEur(Math.round(Math.abs(bu-T.m)))})`:""}</dd>`:""}<dt>Ensemble</dt><dd class="mono"><b>${T.m!=null?fmtEur(Math.round(T.m)):"—"}</b></dd>${R?`<dt>Retour estimé</dt><dd class="mono">${R.pb!=null?r2(R.pb)+" ans":"non atteint"}${R.approx?" (cumul approché des sous-projets)":""}</dd>`:""}</dl>
+    <p class="note">Chaque sous-projet garde ses devis, calculs et planning. Dans le plan pluriannuel et le financement, seuls les frais propres du projet englobant s'ajoutent à ses sous-projets : son enveloppe globale n'est pas comptée deux fois.</p>`
+   :`<p class="note">Regroupez ici plusieurs projets sous ce projet (ex. « Rénovation de la toiture » : isolation, gouttières, fenêtre de toit). Ils restent distincts, avec leurs devis et leur planning.</p>`}</div>`}
 function edProjet(){
   const d=S.editor.draft,ints=list("interventions").filter(i=>i.projetId===S.editor.id);
   return `<div class="editor-head"><a href="#projets" data-act="cancel">← Projets</a>
@@ -821,12 +872,15 @@ function edProjet(){
   <div class="card section"><h3>Général</h3><div class="form">
    ${fld("Titre","titre",d.titre,{full:true,ph:"ex. PAC air-air étage"})}
    ${fld("Statut","statut",d.statut,{t:"select",o:PSTATUTS})}
+   <label class="f"><span>Catégorie</span><input data-b="categorie" list="pcats_dl" value="${esc(d.categorie||"")}" placeholder="ex. Toiture, Extérieurs…"><datalist id="pcats_dl">${pCats().map(c=>`<option value="${esc(c)}">`).join("")}</datalist></label>
    ${fld("Lot","lot",d.lot,{t:"select",o:LOTS})}
+   ${pChildren(S.editor.id).length?`<label class="f"><span>Fait partie de</span><span class="note" style="padding:10px 0">Projet englobant (${pChildren(S.editor.id).length} sous-projets)</span></label>`:`<label class="f"><span>Fait partie de</span>${sel("parentId",d.parentId||"",[["","— aucun (projet autonome) —"],...list("projets").filter(p=>p.id!==S.editor.id&&!pParent(p)).sort((a,b)=>(a.titre||"").localeCompare(b.titre||"","fr")).map(p=>[p.id,p.titre||"Sans titre"])],"Projet englobant",'data-rerender="1"')}</label>`}
    ${fld("Localisation","localisation",d.localisation,{ph:"ex. étage, toit plat"})}
    ${fld("Échéance souhaitée","echeance",d.echeance,{t:"date"})}
-   ${fld("Budget TVAC","budget",d.budget,{t:"number",u:"€"})}
+   ${fld(pChildren(S.editor.id).length?"Enveloppe globale TVAC":"Budget TVAC","budget",d.budget,{t:"number",u:"€"})}
    ${fld("Objectif et contraintes","resume",d.resume,{t:"textarea",rows:4,ph:"Ce que vous voulez obtenir, les contraintes de la maison, ce qui est exclu"})}
    ${fld("Mots-clés","tags",d.tags,{full:true,ph:"ex. chauffage, clim, prime"})}</div></div>
+  ${subProjHtml(d)}
   ${planEditorHtml(d)}
   <div class="card section"><div class="hd"><h3>Tâches</h3><button class="btn small" data-act="addRow" data-path="taches" data-tpl='{"id":"","txt":"","fait":false,"date":""}'>Ajouter une tâche</button></div>
    ${(d.taches||[]).length?`<div class="list">${d.taches.map((t,i)=>`<div class="row" style="flex-wrap:nowrap;padding:4px 0;border-top:1px solid var(--line)"><input type="checkbox" aria-label="Fait" data-b="taches.${i}.fait" ${t.fait?"checked":""} style="width:20px;height:20px;flex:none"><input style="flex:1;${t.fait?"text-decoration:line-through;color:var(--muted)":""}" aria-label="Tâche" data-b="taches.${i}.txt" value="${esc(t.txt)}" placeholder="ex. Demander 3 devis"><input type="date" aria-label="Pour le" data-b="taches.${i}.date" value="${esc(t.date)}" style="width:150px;flex:none"><button class="btn small danger" data-act="rmRow" data-path="taches" data-i="${i}" aria-label="Supprimer">✕</button></div>`).join("")}</div>`:`<p class="note">Liste de choses à faire : devis à demander, mesures à prendre, matériel à choisir…</p>`}</div>
@@ -901,6 +955,18 @@ ${txt.slice(0,30000)}`,{modelTier:"default"});
       catch(e){go.disabled=false;st.textContent=e.code==="not_granted"?"IA non autorisée sur cette page.":"L'analyse a échoué ("+(e.code||"erreur")+"). Réessayez, ou raccourcissez le texte."}}})}
 
 /* ---- passage en intervention ---- */
+/* Regroupement : enregistre le projet ouvert puis rattache/détache un autre projet, ou crée un sous-projet */
+async function projSaveOpen(){const ed=S.editor,d=clone(ed.draft);if(!d.titre){toast("Donnez d'abord un titre au projet.");return false}
+  d.updatedAt=new Date().toISOString();delete d.id;try{await S.db.collection("projets").doc(ed.id).set(d);ed.isNew=false;return true}catch(e){toast("Enregistrement impossible : "+(e.message||e));return false}}
+async function projLink(childId,parentId){
+  const c=S.data.projets?.[childId];if(!c)return;if(parentId&&!(await projSaveOpen()))return;
+  if(parentId&&(pChildren(childId).length||childId===parentId)){toast("Un projet englobant ne peut pas devenir sous-projet.");return}
+  const d=clone(c);delete d.id;if(parentId)d.parentId=parentId;else delete d.parentId;d.updatedAt=new Date().toISOString();
+  await S.db.collection("projets").doc(childId).set(d);
+  if(parentId&&!S.editor.draft.categorie&&c.categorie)S.editor.draft.categorie=c.categorie;
+  rerenderKeepScroll();toast(parentId?`« ${clip(c.titre||"",40)} » rattaché.`:`« ${clip(c.titre||"",40)} » est de nouveau autonome.`)}
+async function projSub(){if(!(await projSaveOpen()))return;const ed=S.editor,d=ed.draft;
+  newEditor("projet",{titre:"",statut:"Idée",priorite:d.priorite||"Moyenne",categorie:d.categorie||"",lot:d.lot||"",localisation:d.localisation||"",parentId:ed.id,journal:[],devis:[],calculs:[],taches:[],liens:[],fichiers:[],createdAt:new Date().toISOString()})}
 async function projToInt(){
   const ed=S.editor,d=clone(ed.draft);if(!d.titre){toast("Donnez d'abord un titre au projet.");return}
   d.updatedAt=new Date().toISOString();delete d.id;try{await S.db.collection("projets").doc(ed.id).set(d)}catch{toast("Enregistrez d'abord le projet.");return}
@@ -912,8 +978,11 @@ async function projToInt(){
 async function pdfProjet(d){
   const doc=newDoc();if(!doc)return;toast("Préparation du PDF…",1800);
   let y=pdfHead(doc,"Carnet technique - Projet",d.titre||"Projet",[d.statut,d.priorite&&("priorité "+d.priorite.toLowerCase()),d.lot].filter(Boolean).join(" · "));
-  y=tbl(doc,y,null,[["Statut",d.statut],["Priorité",d.priorite],["Lot",d.lot],["Localisation",d.localisation],["Échéance",fmtD(d.echeance)],["Budget",d.budget&&fmtEur(nb(d.budget))+" TVAC"],["Prochaine étape",d.prochaine]].filter(r=>r[1]),{kv:true});
+  const _par=pParent(d),_ch=pChildren(S.editor?.kind==="projet"?S.editor.id:d.id);
+  y=tbl(doc,y,null,[["Statut",d.statut],["Priorité",d.priorite],["Catégorie",d.categorie],["Fait partie de",_par&&_par.titre],["Lot",d.lot],["Localisation",d.localisation],["Échéance",fmtD(d.echeance)],["Budget",d.budget&&fmtEur(nb(d.budget))+" TVAC"],["Prochaine étape",d.prochaine]].filter(r=>r[1]),{kv:true});
   y=para(doc,y,"Objectif et contraintes",d.resume);
+  if(_ch.length){y=h2(doc,y,"Sous-projets");const T=projTotal({...d,id:S.editor?.id||d.id});
+    y=tbl(doc,y,["Sous-projet","Statut","Priorité","Montant TVAC","Retour"],[..._ch.map(c=>{const m=projMontant(c),r=projRoi(c);return[c.titre,c.statut,c.priorite,m.m!=null?fmtEur(Math.round(m.m)):"-",r?(r.pb!=null?r2(r.pb)+" ans":"non atteint"):"-"]}),["Ensemble","","",T.m!=null?fmtEur(Math.round(T.m)):"-",""]])}
   if(d.synthese?.texte)y=para(doc,y,"Synthèse au "+fmtD(d.synthese.date),d.synthese.texte);
   const tk=(d.taches||[]).filter(t=>t.txt);if(tk.length){y=h2(doc,y,"Tâches");y=tbl(doc,y,["","Tâche","Pour le"],tk.map(t=>[t.fait?"Fait":"A faire",t.txt,fmtD(t.date)]),{cols:{0:{cellWidth:18},2:{cellWidth:24}}})}
   const dv=d.devis||[];if(dv.length){y=h2(doc,y,"Devis");y=tbl(doc,y,["Fournisseur","Objet","Date","Validité","HTVA","TVA","TVAC","Statut"],dv.map(x=>[x.fournisseur,[x.objet,x.ref&&"n° "+x.ref].filter(Boolean).join(" - "),fmtD(x.date),fmtD(x.validite),fmtEur(nb(x.htva)),(x.tva??"21")+" %",fmtEur(dvTvac(x)==null?"":Math.round(dvTvac(x)*100)/100),x.statut]),{cols:{1:{cellWidth:50}}});
@@ -938,7 +1007,9 @@ function projMontant(p){
   const ds=(p.devis||[]).map(x=>({x,t:dvTvac(x)})).filter(o=>o.t!=null),acc=ds.filter(o=>o.x.statut==="Accepté");
   if(acc.length)return{m:acc.reduce((a,o)=>a+o.t,0),src:acc.length>1?`${acc.length} devis acceptés`:`devis accepté (${acc[0].x.fournisseur||"?"})`};
   const b=dvBest(p);if(b)return{m:b.t,src:`devis le moins cher (${b.x.fournisseur||"?"})`};
-  const bu=nb(p.budget);if(bu!=null)return{m:bu,src:"budget estimé"};return{m:null,src:"non chiffré"}}
+  const bu=nb(p.budget);if(bu!=null){const ch=p.id?list("projets").filter(c=>c.parentId===p.id&&c.id!==p.id):[];if(!ch.length)return{m:bu,src:"budget estimé"};
+    const sub=ch.reduce((s,c)=>s+(projMontant(c).m||0),0);return{m:Math.max(0,bu-sub),src:"reste de l'enveloppe globale"}}
+  return{m:null,src:"non chiffré"}}
 const projPrimes=p=>(p.calculs||[]).filter(c=>c.kind==="fin").reduce((a,c)=>a+(nb(c.primes)||0),0);
 function finPlan(f){
   const rows=(f.projets||[]).map(id=>{const p=S.data.projets[id];if(!p)return null;const a=projMontant(p),o=nb((f.montants||{})[id]);return{id,p,m:o??a.m,src:o!=null?"montant saisi":a.src,auto:a,primes:projPrimes(p)}}).filter(Boolean);
@@ -1149,7 +1220,7 @@ async function pdfPlan(){
   await saveDoc(doc,`plan_investissement_${D.years[0]}_${D.years.at(-1)}.pdf`)}
 
 /* ---------- Inspection IA : créer une intervention ou un projet à partir de documents ---------- */
-const INSP={files:[],cible:"auto",ctl:null,res:null,parts:null};
+const INSP={files:[],cible:"auto",ctl:null,res:null,parts:null,grp:true};
 const PDFJS_URL="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
 let pdfjsP=null;
 const loadJs=src=>new Promise((ok,ko)=>{const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=()=>ko(new Error("Chargement impossible : "+src));document.head.appendChild(s)});
@@ -1300,7 +1371,7 @@ function inspBuild(res,el,ctx){
       devis=[{fournisseur:doc.fournisseur||x.fournisseur,ref:str(x.ref||doc.reference),objet:x.objet||clip(el.postes.map(q=>q.libelle).join(", "),80),date:doc.date||x.date,validite:doc.validite||x.validite,htva:partH!=null?r2c(partH):x.htva,tva:doc.tva||x.tva,statut:"Reçu",postes,technique:str(x.technique),conditions:str(x.conditions),note:[communNote,str(x.note)].filter(Boolean).join("\n")}]}
     const dv0=devis[0],jTxt=dv0&&doc.nature==="devis"?`Devis ${dv0.fournisseur}${dv0.ref?" n° "+dv0.ref:""}${dv0.date&&date(dv0.date)?" du "+fmtD(dv0.date):""} reçu : ${partH!=null?fmtEur(r2c(partH))+" HTVA":"montant à vérifier"}${multi&&doc.totalHtva!=null?` (part d'un devis commun de ${fmtEur(doc.totalHtva)} HTVA)`:""}.`:str(p.journal)||"Inspection IA des documents.";
     const ech=date(p.echeance);
-    return{titre:str(el.titre||p.titre)||elTitle(el),statut:PSTATUTS.includes(p.statut)?p.statut:(doc.nature==="devis"?"Devis en cours":"Idée"),priorite:PRIOS.includes(p.priorite)?p.priorite:"Moyenne",lot:LOTS.includes(p.lot)?p.lot:"",localisation:str(p.localisation),budget:num(partT!=null?partT:p.budget),echeance:ech&&ech!==date(doc.validite)?ech:"",resume:str(p.resume)||(doc.nature==="devis"?"":postesTxt),prochaine:str(p.prochaine),
+    return{titre:str(el.titre||p.titre)||elTitle(el),statut:PSTATUTS.includes(p.statut)?p.statut:(doc.nature==="devis"?"Devis en cours":"Idée"),priorite:PRIOS.includes(p.priorite)?p.priorite:"Moyenne",lot:LOTS.includes(p.lot)?p.lot:"",categorie:LOT_CAT[p.lot]||"",localisation:str(p.localisation),budget:num(partT!=null?partT:p.budget),echeance:ech&&ech!==date(doc.validite)?ech:"",resume:str(p.resume)||(doc.nature==="devis"?"":postesTxt),prochaine:str(p.prochaine),
       devis:devis.map(x=>({id:uid(),fournisseur:str(x.fournisseur),ref:str(x.ref),objet:str(x.objet),date:date(x.date),validite:date(x.validite),htva:num(x.htva),tva:["6","21","0"].includes(String(x.tva))?String(x.tva):"21",statut:DSTATUTS.includes(x.statut)?x.statut:"Reçu",postes:Array.isArray(x.postes)?x.postes:[],technique:str(x.technique),conditions:str(x.conditions),note:str(x.note)})),
       taches:(Array.isArray(p.taches)?p.taches:[]).filter(t=>typeof t==="string"&&t.trim()).map(t=>({id:uid(),txt:t.trim(),fait:false,date:""})),
       journal:[{id:uid(),date:today(),type:"Recherche",texte:jTxt+"\n(Fiche créée par inspection IA des documents.)",lien:""},...manquesJ],
@@ -1321,7 +1392,7 @@ function inspBuild(res,el,ctx){
 
 function inspStep2(m){
   const r=INSP.res,b=$("#insp_body",m),doc=docOf(r),nt=r.nouveauType&&r.nouveauType.nom?r.nouveauType:null;
-  const els=INSP.els=inspElements(r);INSP.mode="prorata";INSP.ntok=false;
+  const els=INSP.els=inspElements(r);INSP.mode="prorata";INSP.ntok=false;INSP.grp=true;
   const similar=nt&&(allTypes().find(t=>t.id!=="std-libre"&&t.lot&&t.lot===nt.lot)||allTypes().find(t=>t.nom.toLowerCase().includes(nt.nom.toLowerCase().split(/\s+/)[0])));
   const typeOpts=e=>`${INSP.ntok?`<option value="__new" ${e.typeId==="__new"?"selected":""}>Nouveau modèle : ${esc(nt.nom)}</option>`:""}${allTypes().map(t=>`<option value="${esc(t.id)}" ${t.id===e.typeId?"selected":""}>${esc(t.nom)}</option>`).join("")}`;
   const draw=()=>{INSP.okMulti=false;
@@ -1339,6 +1410,7 @@ function inspStep2(m){
         ${e.postes.length?`<p class="note" style="margin:6px 0 0">${e.postes.map(p=>esc(p.libelle)+(p.htva!=null?" — "+fmtEur(p.htva):"")).join("<br>")}</p>`:""}
         ${e.partHtva!=null?`<p class="note" style="margin:4px 0 0"><b>${fmtEur(Math.round((e.partHtva+extra)*100)/100)} HTVA</b>${extra?` (dont ${fmtEur(Math.round(extra*100)/100)} de frais communs)`:""}</p>`:""}
         ${d?`<details style="margin-top:6px"><summary class="note" style="cursor:pointer">Aperçu de la fiche</summary>${inspPreview(d,e,nt)}</details>`:""}</div>`}).join("")}
+     ${on.filter(e=>e.cible==="projet").length>1?`<label class="f check" style="margin:6px 0"><input type="checkbox" id="insp_grp" ${INSP.grp?"checked":""}> Regrouper ces projets sous un projet englobant « ${esc(clip(`Travaux ${doc.fournisseur||""}${doc.reference?" – devis "+doc.reference:""}`,70))} »</label>`:""}
      ${on.length>1?`<button class="btn small" id="insp_merge">Fusionner les ${on.length} éléments cochés en un seul</button>`:""}
      ${(r.manques||[]).length?`<p class="note"><b>À compléter :</b> ${r.manques.map(esc).join(" ; ")}</p>`:""}
      <p class="note" id="insp_st2" role="status"></p>
@@ -1347,7 +1419,7 @@ function inspStep2(m){
   draw();
   b.onchange=e=>{const x=e.target,i=k=>els.find(z=>z.i===+x.dataset[k]);
     if(x.dataset.eon!==undefined)i("eon").on=x.checked;else if(x.dataset.ecib!==undefined)i("ecib").cible=x.value;else if(x.dataset.etyp!==undefined)i("etyp").typeId=x.value;else if(x.dataset.etit!==undefined){i("etit").titre=x.value;return}
-    else if(x.id==="insp_mode")INSP.mode=x.value;else if(x.id==="insp_ntok"){INSP.ntok=x.checked;els.forEach(z=>{if(x.checked&&z.typeId==="std-libre")z.typeId="__new";if(!x.checked&&z.typeId==="__new")z.typeId="std-libre"})}
+    else if(x.id==="insp_mode")INSP.mode=x.value;else if(x.id==="insp_grp")INSP.grp=x.checked;else if(x.id==="insp_ntok"){INSP.ntok=x.checked;els.forEach(z=>{if(x.checked&&z.typeId==="std-libre")z.typeId="__new";if(!x.checked&&z.typeId==="__new")z.typeId="std-libre"})}
     draw()};
   b.onclick=async e=>{const x=e.target;
     if(x.id==="insp_back"){b.onchange=b.onclick=null;return inspStep1(m)}
@@ -1358,7 +1430,7 @@ function inspStep2(m){
 }
 function inspPreview(d,e,nt){
   const rows=[];
-  if(e.cible==="projet"){rows.push(["Lot",d.lot],["Statut",d.statut],["Priorité",d.priorite],["Budget",d.budget&&fmtEur(nb(d.budget))],["Objectif et contraintes",d.resume],["Prochaine étape",d.prochaine]);d.devis.forEach(x=>{rows.push(["Devis",`${x.fournisseur}${x.ref?" n° "+x.ref:""} — ${x.objet||""} — ${x.htva?fmtEur(nb(x.htva))+" HTVA, TVA "+x.tva+" %":"montant ?"}`]);(x.postes||[]).forEach(q=>rows.push(["· poste",`${q.libelle}${q.htva!==""&&q.htva!=null?" — "+fmtEur(nb(q.htva)):""}${q.opt?" (option)":""}`]));x.technique&&rows.push(["Spécifications",x.technique]);x.conditions&&rows.push(["Conditions",x.conditions]);x.note&&rows.push(["Remarques",x.note])});d.taches.forEach(x=>rows.push(["Tâche",x.txt]))}
+  if(e.cible==="projet"){rows.push(["Catégorie",d.categorie],["Lot",d.lot],["Statut",d.statut],["Priorité",d.priorite],["Budget",d.budget&&fmtEur(nb(d.budget))],["Objectif et contraintes",d.resume],["Prochaine étape",d.prochaine]);d.devis.forEach(x=>{rows.push(["Devis",`${x.fournisseur}${x.ref?" n° "+x.ref:""} — ${x.objet||""} — ${x.htva?fmtEur(nb(x.htva))+" HTVA, TVA "+x.tva+" %":"montant ?"}`]);(x.postes||[]).forEach(q=>rows.push(["· poste",`${q.libelle}${q.htva!==""&&q.htva!=null?" — "+fmtEur(nb(q.htva)):""}${q.opt?" (option)":""}`]));x.technique&&rows.push(["Spécifications",x.technique]);x.conditions&&rows.push(["Conditions",x.conditions]);x.note&&rows.push(["Remarques",x.note])});d.taches.forEach(x=>rows.push(["Tâche",x.txt]))}
   else{const t=e.typeId==="__new"?{champs:nt?.champs||[]}:typeById(d.typeId);rows.push(["Lot",d.lot],["Statut",d.statut],["Dates",[fmtD(d.dateDebut),fmtD(d.dateFin)].filter(Boolean).join(" → ")],["Exécutant",[d.executant,d.bce].filter(Boolean).join(" · ")],["Coût TVAC",d.cout&&fmtEur(nb(d.cout))],["Garantie",fmtD(d.garantie)],["Description",clip(d.description,240)]);
     Object.entries(d.champs).forEach(([k,v])=>rows.push([(t.champs.find(x=>x.k===k)||{}).l||k,v===true?"oui":v]));d.libres.forEach(x=>rows.push([x.label+" (champ libre)",x.valeur]))}
   return `<dl class="kv">${rows.filter(x=>x[1]).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>`}
@@ -1375,6 +1447,11 @@ async function inspCreate(m,doc,nt){
     const drafts=on.map(e=>{const d=inspBuild(r,e,{doc,autres:on.filter(x=>x!==e).map(elTitle),extra:sh[e.i]||0,newTypeId,ntChamps});
       if(e.cible==="intervention"){if(!num)num=d.numero;else{const mm=/^(\d{4})-(\d+)$/.exec(num);num=mm?`${mm[1]}-${String(+mm[2]+1).padStart(2,"0")}`:d.numero;d.numero=num}d.photos=att.map(a=>({...a}))}else d.fichiers=att.map(a=>({...a}));return{e,d}});
     if(drafts.length===1){const {e,d}=drafts[0];S.editor={kind:e.cible,id:S.db.collection(e.cible==="projet"?"projets":"interventions").doc().id,isNew:true,draft:d};closeModal();render();window.scrollTo(0,0);toast("Fiche pré-remplie par l'IA : relisez puis enregistrez.",4500);return}
+    const pj=drafts.filter(x=>x.e.cible==="projet");
+    if(INSP.grp&&pj.length>1){const ref=S.db.collection("projets").doc(),now=new Date().toISOString(),cats=[...new Set(pj.map(x=>x.d.categorie).filter(Boolean))];
+      await ref.set({titre:`Travaux ${doc.fournisseur||""}${doc.reference?" – devis "+doc.reference:""}`.trim(),statut:pj[0].d.statut,priorite:"Moyenne",categorie:cats.length===1?cats[0]:"",lot:"",localisation:"",resume:"Projet englobant les travaux d'un même devis : "+pj.map(x=>x.d.titre).join(", ")+".",prochaine:"",
+        journal:[{id:uid(),date:today(),type:"Recherche",texte:`Devis ${doc.fournisseur||""}${doc.reference?" n° "+doc.reference:""}${doc.totalHtva!=null?` : ${fmtEur(doc.totalHtva)} HTVA au total`:""}, réparti en ${pj.length} sous-projets.`,lien:""}],devis:[],calculs:[],taches:[],liens:[],fichiers:att.map(a=>({...a})),createdAt:now,updatedAt:now});
+      pj.forEach(x=>x.d.parentId=ref.id)}
     for(const {e,d} of drafts){st.textContent=`Enregistrement de « ${clip(d.titre,40)} »…`;d.updatedAt=new Date().toISOString();await S.db.collection(e.cible==="projet"?"projets":"interventions").doc().set(d)}
     closeModal();const allP=drafts.every(x=>x.e.cible==="projet"),allI=drafts.every(x=>x.e.cible==="intervention");location.hash=allP?"projets":allI?"interventions":"accueil";
     toast(`${drafts.length} fiches créées : ${drafts.map(x=>x.d.titre).join(", ")}.`,6000)}
@@ -1400,6 +1477,9 @@ document.addEventListener("click",async e=>{
     case "copyFin":await copyFin();break;
     case "finNoteAi":await finNoteAi();break;
     case "pview":S.pview=id;render();break;
+    case "pfReset":PF_KEYS.forEach(k=>delete S.filter[k]);render();break;
+    case "newSubProjet":await projSub();break;
+    case "detachProj":await projLink(id,"");break;
     case "planPropose":planProposeModal();break;
     case "pdfPlan":await pdfPlan();break;
     case "finYear":{const y=+id,D=planData(),rows=D.rows.filter(r=>r.al?.[y]);const f=S.fin?clone(S.fin):finDefaults();f.projets=rows.map(r=>r.p.id);f.montants={};rows.forEach(r=>{if(r.al[y]<.999&&r.by[y]!=null)f.montants[r.p.id]=String(Math.round(r.by[y]))});f.objet=`Financement des travaux ${y}`;S.editor={kind:"financement",id:"financement",isNew:!S.fin,draft:f};render();window.scrollTo(0,0);toast(`Projets de ${y} repris (part de l'année pour les projets étalés).`,3500);break}
@@ -1426,7 +1506,7 @@ function onField(e){
   const el=e.target;
   if(el.dataset.plan){planSet(el.dataset.plan,el.value);if(e.type==="change")rerenderKeepScroll();return}
   if(el.dataset.pyear){if(e.type==="change")projSetYear(el.dataset.pyear,el.value);return}
-  if(el.dataset.filter){S.filter[el.dataset.filter]=el.value;const l=$("#ilist");if(l)l.innerHTML=ilistHtml();const pl=$("#plist");if(pl)pl.innerHTML=plistHtml();return}
+  if(el.dataset.filter){S.filter[el.dataset.filter]=el.value;const l=$("#ilist");if(l)l.innerHTML=ilistHtml();const pl=$("#plist");if(pl)pl.innerHTML=plistHtml();const rb=$("#pfReset");if(rb)rb.style.display=PF_KEYS.some(k=>S.filter[k])?"":"none";return}
   if(el.dataset.toggle&&S.editor){const arr=new Set(getPath(S.editor.draft,el.dataset.toggle)||[]);el.checked?arr.add(el.dataset.v):arr.delete(el.dataset.v);setPath(S.editor.draft,el.dataset.toggle,[...arr]);if(S.editor.kind==="financement"&&el.dataset.toggle==="projets")rerenderKeepScroll();return}
   if(!el.dataset.b||!S.editor)return;
   setPath(S.editor.draft,el.dataset.b,el.type==="checkbox"?el.checked:el.value);
@@ -1436,7 +1516,7 @@ function onField(e){
   if(e.type==="change"&&el.dataset.rerender)rerenderKeepScroll();
 }
 document.addEventListener("input",onField);
-document.addEventListener("change",e=>{if(e.target.dataset.importjson){const f=e.target.files[0];e.target.value="";if(f)importJson(f);return}if(e.target.dataset.up){uploadFiles(e.target.dataset.up,[...e.target.files]);return}onField(e)});
+document.addEventListener("change",e=>{if(e.target.dataset.actChange==="attachProj"){const v=e.target.value;if(v)projLink(v,S.editor?.id);return}if(e.target.dataset.importjson){const f=e.target.files[0];e.target.value="";if(f)importJson(f);return}if(e.target.dataset.up){uploadFiles(e.target.dataset.up,[...e.target.files]);return}onField(e)});
 function route(){
   if($("#modalRoot").innerHTML)closeModal();
   const v=(location.hash||"#accueil").slice(1);const nv=VIEWS.some(x=>x[0]===v)?v:"accueil";
