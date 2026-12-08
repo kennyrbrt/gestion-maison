@@ -353,7 +353,7 @@ function vAccueil(){
   const annee=today().slice(0,4),coutAn=its.filter(i=>(i.dateFin||i.dateDebut||"").startsWith(annee)).reduce((a,i)=>a+(+i.cout||0),0);
   const prochains=ents.sort((a,b)=>a.s.n-b.s.n).slice(0,5);
   const derniers=its.sort((a,b)=>(b.dateFin||b.dateDebut||"").localeCompare(a.dateFin||a.dateDebut||"")).slice(0,5);
-  return `<div class="spread"><h2>Vue d'ensemble</h2><div class="row"><button class="btn primary" data-act="newIntervention">Nouvelle intervention</button></div></div>
+  return `<div class="spread"><h2>Vue d'ensemble</h2><div class="row">${S.sample?`<button class="btn" data-act="inspect" data-id="auto">Créer depuis des documents (IA)</button>`:""}<button class="btn primary" data-act="newIntervention">Nouvelle intervention</button></div></div>
   <div class="tiles">
    <a class="tile" href="#projets"><b>${list("projets").filter(pActif).length}</b><span>projets en cours</span></a>
    <a class="tile" href="#interventions"><b>${its.length}</b><span>interventions consignées</span></a>
@@ -383,7 +383,7 @@ function filteredInterventions(){
 }
 function vInterventions(){
   const f=S.filter;
-  return `<div class="spread"><h2>Interventions</h2><button class="btn primary" data-act="newIntervention">Nouvelle intervention</button></div>
+  return `<div class="spread"><h2>Interventions</h2><div class="row">${S.sample?`<button class="btn" data-act="inspect" data-id="intervention">Depuis des documents (IA)</button>`:""}<button class="btn primary" data-act="newIntervention">Nouvelle intervention</button></div></div>
   <div class="toolbar"><input id="fq" type="search" placeholder="Rechercher (titre, n°, entreprise, contenu…)" value="${esc(f.q)}" data-filter="q">
    <select id="flot" data-filter="lot"><option value="">Tous les lots</option>${LOTS.map(l=>`<option ${l===f.lot?"selected":""}>${esc(l)}</option>`).join("")}</select>
    <select id="fst" data-filter="statut"><option value="">Tous les statuts</option>${STATUTS.map(s=>`<option ${s===f.statut?"selected":""}>${s}</option>`).join("")}</select></div>
@@ -752,7 +752,7 @@ function plistHtml(){
   return (act.length?act.map(itemProjet).join(""):`<div class="empty">Aucun projet actif.</div>`)+(arch.length?`<details style="margin-top:12px"><summary class="note" style="cursor:pointer;padding:8px 0">Terminés et abandonnés (${arch.length})</summary>${arch.map(itemProjet).join("")}</details>`:"");
 }
 function vProjets(){
-  return `<div class="spread"><h2>Projets</h2><div class="row"><button class="btn" data-act="openFin">Dossier de financement</button><button class="btn primary" data-act="newProjet">Nouveau projet</button></div></div>
+  return `<div class="spread"><h2>Projets</h2><div class="row"><button class="btn" data-act="openFin">Dossier de financement</button>${S.sample?`<button class="btn" data-act="inspect" data-id="projet">Depuis des documents (IA)</button>`:""}<button class="btn primary" data-act="newProjet">Nouveau projet</button></div></div>
   <p class="note" style="margin-top:-4px">Travaux envisagés ou planifiés : recherches, devis, calculs et décisions, pour reprendre un sujet là où vous l'aviez laissé. Une fois réalisé, un projet devient une intervention du DIU.</p>
   <div class="row" role="tablist" style="margin:6px 0 12px"><button class="btn small ${S.pview!=="plan"?"primary":""}" data-act="pview" data-id="liste" role="tab" aria-selected="${S.pview!=="plan"}">Liste</button><button class="btn small ${S.pview==="plan"?"primary":""}" data-act="pview" data-id="plan" role="tab" aria-selected="${S.pview==="plan"}">Plan pluriannuel</button></div>
   ${S.pview==="plan"?vPlan():`<div class="toolbar"><input type="search" placeholder="Rechercher (titre, notes, artisan…)" value="${esc(S.filter.pq||"")}" data-filter="pq" aria-label="Rechercher un projet">
@@ -1126,6 +1126,163 @@ async function pdfPlan(){
   if(D.nonPlan.length){y=h2(doc,y,"Projets actifs non planifiés");y=tbl(doc,y,["Projet","Priorité","Montant"],D.nonPlan.map(r=>[r.p.titre,[r.p.priorite,(r.p.motifs||[]).join(", ")].filter(Boolean).join(" - "),r.M.m==null?"non chiffré":fmtEur(Math.round(r.M.m))]))}
   await saveDoc(doc,`plan_investissement_${D.years[0]}_${D.years.at(-1)}.pdf`)}
 
+/* ---------- Inspection IA : créer une intervention ou un projet à partir de documents ---------- */
+const INSP={files:[],cible:"auto",ctl:null,res:null,parts:null};
+const PDFJS_URL="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+let pdfjsP=null;
+const loadJs=src=>new Promise((ok,ko)=>{const s=document.createElement("script");s.src=src;s.onload=ok;s.onerror=()=>ko(new Error("Chargement impossible : "+src));document.head.appendChild(s)});
+function loadPdfJs(){
+  if(window.pdfjsLib)return Promise.resolve(window.pdfjsLib);
+  return pdfjsP||(pdfjsP=loadJs(PDFJS_URL+"pdf.min.js").then(()=>loadJs(PDFJS_URL+"pdf.worker.min.js")).then(()=>{window.pdfjsLib.GlobalWorkerOptions.workerSrc=PDFJS_URL+"pdf.worker.min.js";return window.pdfjsLib}).catch(e=>{pdfjsP=null;throw e}));
+}
+const isPdf=f=>/pdf/i.test(f.type||"")||/\.pdf$/i.test(f.name||"");
+const isTxt=f=>/^text\//.test(f.type||"")||/\.(txt|md|csv|eml)$/i.test(f.name||"");
+/* PDF → texte (toutes les pages, borné) + images des premières pages */
+async function pdfExtract(file,maxImg=3){
+  const lib=await loadPdfJs(),doc=await lib.getDocument({data:new Uint8Array(await file.arrayBuffer())}).promise,out={text:"",images:[],pages:doc.numPages};
+  for(let i=1;i<=Math.min(doc.numPages,20);i++){
+    const page=await doc.getPage(i);
+    try{const tc=await page.getTextContent();out.text+=`\n[page ${i}] `+tc.items.map(x=>x.str).join(" ").replace(/\s+/g," ")}catch{}
+    if(i<=maxImg){const v1=page.getViewport({scale:1}),sc=Math.min(3,1600/Math.max(v1.width,v1.height)),vp=page.getViewport({scale:sc});
+      const c=document.createElement("canvas");c.width=Math.round(vp.width);c.height=Math.round(vp.height);const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);
+      await page.render({canvasContext:g,viewport:vp}).promise;out.images.push(await new Promise(r=>c.toBlob(r,"image/jpeg",.85)))}
+    page.cleanup&&page.cleanup()}
+  doc.destroy&&doc.destroy();out.text=out.text.slice(0,16000);return out}
+
+function typesCatalog(){
+  return allTypes().map(t=>`- ${t.id} | ${t.nom} | lot : ${t.lot||"—"} | champs : ${t.champs.length?t.champs.map(c=>`${c.k} (${c.t}${c.o?": "+c.o.join(" / "):""}${c.u?", "+c.u:""}) « ${c.l} »`).join(" ; "):"aucun"}`).join("\n")}
+
+function inspectPrompt(cible,ctx,docsDesc,nImg){
+  return `Tu es l'assistant du carnet technique d'une maison en Belgique (dossier d'intervention ultérieure et projets de travaux). À partir des documents fournis (photos, devis, factures, fiches techniques, attestations, descriptifs, textes collés), prépare ${cible==="intervention"?"UNE INTERVENTION (travaux réalisés ou en cours)":cible==="projet"?"UN PROJET (travaux envisagés : recherches, devis, planning)":"soit UNE INTERVENTION (travaux déjà réalisés ou en cours : facture, attestation, photos de chantier terminé), soit UN PROJET (travaux envisagés : devis non signé, idée, comparaison d'offres) — choisis la cible la plus juste"}.
+
+MODÈLES D'INTERVENTION EXISTANTS (id | nom | lot | champs spécifiques) :
+${typesCatalog()}
+
+RÈGLE SUR LES MODÈLES — ne pas multiplier les modèles uniques :
+1. Choisis TOUJOURS le modèle existant le plus proche, même imparfait (corps de métier, lot). « std-libre » (Sur mesure) seulement si aucun ne convient du tout.
+2. Remplis ses champs spécifiques avec les clés exactes ci-dessus ; pour un champ « select », la valeur doit être l'une des options listées, sinon mets l'information dans les champs libres.
+3. Toute autre information utile et durable (marque, modèle, n° de série, puissance, référence de devis, conditions de garantie…) va dans "libres" : [{label court, valeur}].
+4. "nouveauType" reste null, SAUF si aucun modèle existant ne couvre le corps de métier ET que ce type de travaux reviendra avec au moins 3 champs spécifiques récurrents. Dans ce cas seulement, propose {nom, lot, champs:[{k, l, t (text|textarea|number|date|select|checkbox), o?, u?}], justification}.
+
+LOTS possibles : ${LOTS.join(", ")}.
+Statuts d'intervention : ${STATUTS.join(", ")}. Statuts de projet : ${PSTATUTS.join(", ")}. Priorités : ${PRIOS.join(", ")}.
+Pièces (cases à cocher de l'intervention) : ${PIECES.map(([k,l])=>k+" = "+l).join(" ; ")}.
+
+DOCUMENTS (dans l'ordre ; ${nImg} image(s) jointe(s), numérotées dans le même ordre) :
+${docsDesc}
+${ctx?`\nCONTEXTE DONNÉ PAR LE PROPRIÉTAIRE :\n${ctx.slice(0,6000)}\n`:""}
+RÈGLES : n'invente rien ; une donnée absente reste null ou vide ; dates au format AAAA-MM-JJ ; montants en nombre (euros), cout = total TVAC ; pour un devis, indique htva et le taux de TVA (6 % rénovation d'un logement de plus de 10 ans, sinon 21 %) quand ils figurent ; recopie les noms d'entreprise et numéros BCE exactement. La description doit être utile à une personne qui interviendra plus tard (ce qui a été fait, où, éléments cachés, risques, entretien).
+
+Réponds UNIQUEMENT par ce JSON :
+{"cible":"intervention|projet","raison":"une phrase","confiance":0.0,
+ "intervention":{"typeId":"","titre":"","lot":"","statut":"","dateDebut":"","dateFin":"","localisation":"","executant":"","bce":"","cout":null,"garantie":"","description":"","caches":"","risques":"","entretien":"","champs":{},"libres":[{"label":"","valeur":""}],"pieces":{}},
+ "projet":{"titre":"","lot":"","statut":"","priorite":"","localisation":"","budget":null,"echeance":"","resume":"","prochaine":"","devis":[{"fournisseur":"","objet":"","date":"","validite":"","htva":null,"tva":"6|21|0","statut":"Reçu","note":""}],"taches":[""],"journal":""},
+ "nouveauType":null,
+ "documents":[{"index":1,"nature":"devis|facture|photo|fiche technique|attestation|plan|garantie|descriptif|autre","resume":""}],
+ "manques":["information importante absente des documents"]}
+Remplis seulement l'objet de la cible choisie (l'autre peut rester vide).`}
+
+function openInspect(cible){
+  INSP.files=[];INSP.cible=cible||"auto";INSP.res=null;INSP.parts=null;
+  modal(`<div class="spread"><h3>Créer à partir de documents (IA)</h3><button class="btn small" data-close>Fermer</button></div>
+   <div id="insp_body"></div>`,m=>{m.querySelector("[data-close]").onclick=()=>{INSP.ctl&&INSP.ctl.abort();closeModal()};inspStep1(m)});
+}
+function inspStep1(m){
+  const b=$("#insp_body",m);
+  b.innerHTML=`<p class="note">Ajoutez un devis, une facture, des photos, une fiche technique ou collez un texte (mail, descriptif). L'IA prépare une fiche pré-remplie que vous relisez avant d'enregistrer. Elle réutilise un modèle existant et range le reste dans les champs libres.</p>
+   <div class="row" role="radiogroup" aria-label="Créer" style="margin:8px 0">${[["auto","L'IA choisit"],["intervention","Intervention"],["projet","Projet"]].map(([v,l])=>`<label class="tag" style="display:inline-flex;gap:6px;align-items:center;padding:6px 10px;cursor:pointer;font-family:inherit"><input type="radio" name="insp_cible" value="${v}" ${INSP.cible===v?"checked":""}> ${l}</label>`).join("")}</div>
+   <label class="drop" style="margin:6px 0"><input type="file" multiple accept="image/*,application/pdf,.txt,.md,.csv" id="insp_files" hidden><span>Ajouter des documents (photos, PDF, texte)</span></label>
+   <div id="insp_list"></div>
+   <textarea id="insp_ctx" rows="4" style="width:100%;margin-top:8px" placeholder="Contexte facultatif ou texte collé : « remplacement du brûleur en novembre », mail de l'entrepreneur…"></textarea>
+   <p class="note" id="insp_st" role="status" aria-live="polite"></p>
+   <div class="row" style="justify-content:flex-end"><button class="btn" data-close2>Annuler</button><button class="btn primary" id="insp_go">Analyser</button></div>`;
+  const list=()=>{$("#insp_list",m).innerHTML=INSP.files.length?`<div class="list">${INSP.files.map((f,i)=>`<div class="row" style="flex-wrap:nowrap;padding:4px 0;border-top:1px solid var(--line)"><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</span><span class="note mono">${Math.round(f.size/1024)} Ko</span><button class="btn small danger" data-rmf="${i}" aria-label="Retirer ${esc(f.name)}">✕</button></div>`).join("")}</div>`:""};
+  list();
+  $("#insp_files",m).onchange=e=>{INSP.files.push(...[...e.target.files].slice(0,12-INSP.files.length));e.target.value="";list()};
+  $("#insp_list",m).onclick=e=>{const x=e.target.closest("[data-rmf]");if(x){INSP.files.splice(+x.dataset.rmf,1);list()}};
+  m.querySelectorAll('input[name="insp_cible"]').forEach(r=>r.onchange=()=>INSP.cible=r.value);
+  m.querySelector("[data-close2]").onclick=closeModal;
+  $("#insp_go",m).onclick=()=>inspRun(m);
+}
+async function inspRun(m){
+  const st=$("#insp_st",m),go=$("#insp_go",m),ctx=$("#insp_ctx",m).value.trim();
+  if(!INSP.files.length&&ctx.length<20){st.textContent="Ajoutez au moins un document ou un texte.";return}
+  go.disabled=true;
+  try{
+    const lim=await S.sample.limits().catch(()=>null),maxImg=Math.max(0,Math.min(8,lim?.images?.maxCount||0));
+    const imgs=[],desc=[];let n=0;
+    for(const f of INSP.files){n++;st.textContent=`Lecture de ${f.name}…`;
+      try{
+        if(isPdf(f)){const r=await pdfExtract(f,Math.max(0,Math.min(3,maxImg-imgs.length)));const k0=imgs.length;r.images.forEach(b=>imgs.push(b));desc.push(`${n}. PDF « ${f.name} » (${r.pages} page(s))${r.images.length?`, images ${k0+1} à ${imgs.length}`:""}. Texte extrait :${r.text||" (aucun texte : document scanné)"}`)}
+        else if(isTxt(f)){desc.push(`${n}. Texte « ${f.name} » :\n${(await f.text()).slice(0,8000)}`)}
+        else if(/^image\//.test(f.type||"")){if(imgs.length<maxImg){imgs.push(await shrinkImage(f,1600));desc.push(`${n}. Photo ou scan « ${f.name} » = image ${imgs.length}`)}else desc.push(`${n}. Photo « ${f.name} » (non transmise : limite d'images atteinte)`)}
+        else desc.push(`${n}. Fichier « ${f.name} » (format non lu)`)}
+      catch(e){desc.push(`${n}. « ${f.name} » : lecture impossible (${e.message})`)}}
+    const prompt=inspectPrompt(INSP.cible,ctx,desc.join("\n\n"),imgs.length);
+    st.textContent="Analyse par l'IA…";INSP.ctl=new AbortController();
+    const opts={signal:INSP.ctl.signal,images:imgs.length?imgs:undefined,onText:({text})=>{st.textContent=`Analyse par l'IA… ${text.length} caractères`}};
+    let res;try{res=await S.sample.json(prompt,{...opts,modelTier:"complex"})}catch(e){if(e?.code==="upstream_error"||e?.code==="rate_limited"){st.textContent="Connexion interrompue, nouvelle tentative…";res=await S.sample.json(prompt,{...opts,modelTier:"default"})}else throw e}
+    if(!res||typeof res!=="object")throw Object.assign(new Error("Réponse vide"),{code:"empty_completion"});
+    INSP.res=res;INSP.ctxText=ctx;inspStep2(m)}
+  catch(e){go.disabled=false;st.textContent=e?.code==="cancelled"?"Analyse annulée.":e?.code==="not_granted"?"IA non autorisée ici.":`L'analyse a échoué (${e?.code||e?.message||"erreur"}). Réessayez, ou retirez des pages.`}
+  finally{INSP.ctl=null}
+}
+/* Normalise la réponse de l'IA en brouillon d'intervention ou de projet, sans jamais créer de modèle sans accord. */
+function inspBuild(res,{cible,typeId,creerType}){
+  const D=/^\d{4}-\d\d-\d\d$/,date=v=>D.test(String(v||""))?v:"",num=v=>{const n=nb(v);return n==null?"":String(Math.round(n*100)/100)},str=v=>v==null?"":String(v).trim();
+  if(cible==="projet"){const p=res.projet||{};
+    return{titre:str(p.titre)||"Projet",statut:PSTATUTS.includes(p.statut)?p.statut:"Idée",priorite:PRIOS.includes(p.priorite)?p.priorite:"Moyenne",lot:LOTS.includes(p.lot)?p.lot:"",localisation:str(p.localisation),budget:num(p.budget),echeance:date(p.echeance),resume:str(p.resume),prochaine:str(p.prochaine),
+      devis:(Array.isArray(p.devis)?p.devis:[]).filter(x=>x&&x.fournisseur).map(x=>({id:uid(),fournisseur:str(x.fournisseur),objet:str(x.objet),date:date(x.date),validite:date(x.validite),htva:num(x.htva),tva:["6","21","0"].includes(String(x.tva))?String(x.tva):"21",statut:DSTATUTS.includes(x.statut)?x.statut:"Reçu",note:str(x.note)})),
+      taches:(Array.isArray(p.taches)?p.taches:[]).filter(t=>typeof t==="string"&&t.trim()).map(t=>({id:uid(),txt:t.trim(),fait:false,date:""})),
+      journal:[{id:uid(),date:today(),type:"Recherche",texte:["Inspection IA des documents.",str(p.journal),...(res.manques||[]).length?["À compléter : "+res.manques.join(" ; ")]:[]].filter(Boolean).join("\n"),lien:""}],
+      calculs:[],liens:[],fichiers:[],createdAt:new Date().toISOString()}}
+  const it=res.intervention||{},t=typeById(typeId),libres=(Array.isArray(it.libres)?it.libres:[]).filter(r=>r&&(r.label||r.valeur)).map(r=>({label:str(r.label),valeur:str(r.valeur)}));
+  const champs={},src=it.champs&&typeof it.champs==="object"?it.champs:{};
+  const fieldsOf=creerType&&res.nouveauType?res.nouveauType.champs||[]:t.champs;
+  for(const [k,v] of Object.entries(src)){if(v===null||v===undefined||v==="")continue;const c=fieldsOf.find(x=>x.k===k);
+    if(!c||(c.t==="select"&&c.o&&!c.o.includes(v))){const ntc=((res.nouveauType||{}).champs||[]).find(x=>x.k===k);libres.push({label:c?c.l:ntc?ntc.l:k.replace(/([a-z])([A-Z])/g,"$1 $2").replace(/[_-]+/g," ").replace(/^./,x=>x.toUpperCase()),valeur:typeof v==="boolean"?(v?"oui":"non"):str(v)});continue}
+    champs[k]=c.t==="checkbox"?!!v:c.t==="number"?num(v):c.t==="date"?date(v):str(v)}
+  const pieces={};PIECES.forEach(([k])=>{if(it.pieces&&it.pieces[k])pieces[k]=true});
+  (res.documents||[]).forEach(d=>{const n=String(d.nature||"");if(/devis|facture/.test(n))pieces.factures=true;if(/fiche/.test(n))pieces.fiches=true;if(/garantie/.test(n))pieces.garanties=true;if(/attestation/.test(n))pieces.attestations=true;if(/plan/.test(n))pieces.plans=true});
+  const d0=date(it.dateDebut);
+  return{numero:nextNumero(d0||undefined),typeId,lot:LOTS.includes(it.lot)?it.lot:(t.lot||""),statut:STATUTS.includes(it.statut)?it.statut:"Terminée",titre:str(it.titre),dateDebut:d0,dateFin:date(it.dateFin),localisation:str(it.localisation),executant:str(it.executant),bce:str(it.bce),cout:num(it.cout),garantie:date(it.garantie),
+    description:str(it.description),caches:str(it.caches),risques:str(it.risques),entretien:str(it.entretien),champs,libres,pieces,photos:[],createdAt:new Date().toISOString()}}
+
+function inspStep2(m){
+  const r=INSP.res,b=$("#insp_body",m);
+  const cible=INSP.cible!=="auto"?INSP.cible:(r.cible==="projet"?"projet":"intervention");
+  const tid=(allTypes().some(t=>t.id===r.intervention?.typeId)?r.intervention.typeId:"std-libre");
+  const nt=r.nouveauType&&r.nouveauType.nom?r.nouveauType:null,similar=nt&&(allTypes().find(t=>t.id!=="std-libre"&&t.lot&&t.lot===nt.lot)||allTypes().find(t=>t.nom.toLowerCase().includes(nt.nom.toLowerCase().split(/\s+/)[0])));
+  b.innerHTML=`<p class="note">${esc(r.raison||"")}${r.confiance!=null?` · confiance ${Math.round((+r.confiance||0)*100)} %`:""}</p>
+   <div class="form">
+    <label class="f"><span>Créer</span><select id="insp_c"><option value="intervention" ${cible==="intervention"?"selected":""}>Une intervention</option><option value="projet" ${cible==="projet"?"selected":""}>Un projet</option></select></label>
+    <label class="f" id="insp_tl"><span>Modèle d'intervention</span><select id="insp_t">${allTypes().map(t=>`<option value="${esc(t.id)}" ${t.id===tid?"selected":""}>${esc(t.nom)}</option>`).join("")}</select></label></div>
+   ${nt?`<div class="card section" id="insp_nt" style="margin-top:10px"><b>L'IA propose un nouveau modèle : « ${esc(nt.nom)} »</b><p class="note">${esc(nt.justification||"")} — ${(nt.champs||[]).map(c=>esc(c.l||c.k)).join(", ")}.</p>${similar?`<p class="note" style="color:var(--warn)">Un modèle proche existe déjà : « ${esc(similar.nom)} ». Préférez-le.</p>`:""}<label class="f check"><input type="checkbox" id="insp_ntok"> Créer ce modèle (sinon ses informations vont dans les champs libres du modèle choisi)</label></div>`:""}
+   <div id="insp_prev" style="margin-top:10px"></div>
+   ${(r.manques||[]).length?`<p class="note"><b>À compléter :</b> ${r.manques.map(esc).join(" ; ")}</p>`:""}
+   <p class="note" id="insp_st2" role="status"></p>
+   <div class="row" style="justify-content:space-between"><button class="btn" id="insp_back">← Retour</button><button class="btn primary" id="insp_open">Ouvrir la fiche pré-remplie</button></div>`;
+  const prev=()=>{const c=$("#insp_c",m).value,ok=!!$("#insp_ntok",m)?.checked;$("#insp_tl",m).style.display=c==="intervention"&&!ok?"":"none";
+    const d=inspBuild(r,{cible:c,typeId:$("#insp_t",m).value,creerType:ok}),rows=[];
+    if(c==="projet"){rows.push(["Titre",d.titre],["Lot",d.lot],["Statut",d.statut],["Budget",d.budget&&fmtEur(nb(d.budget))],["Résumé",clip(d.resume,200)],["Prochaine étape",d.prochaine]);d.devis.forEach(x=>rows.push(["Devis",`${x.fournisseur} — ${x.objet||""} — ${x.htva?fmtEur(nb(x.htva))+" HTVA":"montant ?"}`]));d.taches.forEach(x=>rows.push(["Tâche",x.txt]))}
+    else{const t=ok?{champs:nt.champs||[]}:typeById($("#insp_t",m).value);rows.push(["Titre",d.titre],["Lot",d.lot],["Statut",d.statut],["Dates",[fmtD(d.dateDebut),fmtD(d.dateFin)].filter(Boolean).join(" → ")],["Exécutant",[d.executant,d.bce].filter(Boolean).join(" · ")],["Coût TVAC",d.cout&&fmtEur(nb(d.cout))],["Garantie",fmtD(d.garantie)],["Description",clip(d.description,220)]);
+      Object.entries(d.champs).forEach(([k,v])=>rows.push([(t.champs.find(x=>x.k===k)||{}).l||k,v===true?"oui":v]));d.libres.forEach(x=>rows.push([x.label+" (champ libre)",x.valeur]))}
+    $("#insp_prev",m).innerHTML=`<dl class="kv">${rows.filter(x=>x[1]).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl><p class="note">${INSP.files.length} document(s) seront joints à la fiche.</p>`};
+  prev();["insp_c","insp_t","insp_ntok"].forEach(id=>{const e=$("#"+id,m);if(e)e.onchange=prev});
+  $("#insp_back",m).onclick=()=>inspStep1(m);
+  $("#insp_open",m).onclick=async()=>{const st=$("#insp_st2",m),c=$("#insp_c",m).value,ok=!!$("#insp_ntok",m)?.checked;$("#insp_open",m).disabled=true;
+    try{let typeId=$("#insp_t",m).value;
+      if(c==="intervention"&&ok&&nt){const ref=S.db.collection("types").doc();const champs=(nt.champs||[]).filter(x=>x&&x.k&&x.l).map(x=>({k:String(x.k).replace(/[^\w]/g,"").slice(0,30)||uid(),l:String(x.l),t:FIELD_TYPES[x.t]?x.t:"text",...(x.t==="select"&&Array.isArray(x.o)?{o:x.o.map(String)}:{}),...(x.u?{u:String(x.u)}:{})}));
+        await ref.set({nom:String(nt.nom),lot:LOTS.includes(nt.lot)?nt.lot:"",champs,createdAt:new Date().toISOString(),origine:"inspection IA"});typeId=ref.id;
+        nt.champs=champs}
+      const draft=inspBuild(r,{cible:c,typeId,creerType:ok});
+      const att=[];if(S.assets){for(const [i,f] of INSP.files.entries()){st.textContent=`Envoi de ${f.name}…`;try{const blob=/^image\//.test(f.type||"")?await shrinkImage(f):f;const u=await S.assets.upload(blob);const doc=(r.documents||[]).find(d=>+d.index===i+1);att.push({id:u.id,name:f.name,type:u.contentType||blob.type||f.type,legende:doc?[doc.nature,doc.resume].filter(Boolean).join(" — "):""})}catch{toast(`Échec de l'envoi de ${f.name}`,4000)}}}
+      if(c==="projet"){draft.fichiers=att;S.editor={kind:"projet",id:S.db.collection("projets").doc().id,isNew:true,draft}}
+      else{draft.photos=att;S.editor={kind:"intervention",id:S.db.collection("interventions").doc().id,isNew:true,draft}}
+      closeModal();render();window.scrollTo(0,0);toast("Fiche pré-remplie par l'IA : relisez puis enregistrez.",4500)}
+    catch(e){st.textContent="Impossible de préparer la fiche : "+(e.message||e);$("#insp_open",m).disabled=false}};
+}
+
 /* ====================== Événements ====================== */
 function openEditor(kind,id){const col=KIND_COL[kind];const src=S.data[col][id];if(!src)return;S.editor={kind,id,isNew:false,draft:clone(src)};render();window.scrollTo(0,0)}
 function newEditor(kind,draft){S.editor={kind,id:S.db.collection(KIND_COL[kind]).doc().id,isNew:true,draft};render();window.scrollTo(0,0)}
@@ -1134,6 +1291,7 @@ document.addEventListener("click",async e=>{
   if(el.tagName==="A")e.preventDefault();
   switch(a){
     case "newIntervention":pickType();break;
+    case "inspect":openInspect(id);break;
     case "newProjet":newEditor("projet",{titre:"",statut:"Idée",priorite:"Moyenne",lot:"",journal:[],devis:[],calculs:[],taches:[],liens:[],fichiers:[],createdAt:new Date().toISOString()});break;
     case "openProjet":openEditor("projet",id);break;
     case "pdfProjet":await pdfProjet(S.editor.draft);break;
